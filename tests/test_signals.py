@@ -54,7 +54,7 @@ def ask(*rows, bars=BARS):
 
 def make(bars=BARS, cache=None, model=FAKE, lock=None, kind=Kronos, on_progress=None, **settings):
     cache, lock = Memory() if cache is None else cache, lock or threading.Lock()
-    return kind(bars, KronosSettings(**settings), cache, model, lock, on_progress)
+    return kind(bars, KronosSettings(**{"history": 200, **settings}), cache, model, lock, on_progress)
 
 
 @pytest.fixture
@@ -297,7 +297,7 @@ def test_progress_counts_new_forecasts_and_may_stop_the_run(calls):
 # ---------- messages ----------
 
 @pytest.mark.parametrize("settings, message", [
-    (dict(history=10), "Kronos history must be a whole number from 40 to 511, not 10. 200 bars is a good start."),
+    (dict(history=10), "Kronos history must be a whole number from 40 to 511, not 10. 100 bars is a good start."),
     (dict(history="200"), "Kronos history must be a whole number"),
     (dict(history=512), "Kronos history must be a whole number"),
     (dict(samples=5), "Kronos samples must be a whole number from 10 to 100, not 5"),
@@ -318,7 +318,7 @@ def test_settings_that_cannot_work(settings, message):
 def test_history_and_horizon_share_512_bars(calls):
     assert make().paths(700, 312).shape == (20, 312)
     for h, message in ((313, "200 bars of history it can look 312 ahead, not 313"), (0, "1 or more, not 0"), (1.5, "not 1.5")):
-        for question in (lambda h: make().ret(h, ask()), lambda h: make().paths(700, h), KronosSettings().check):
+        for question in (lambda h: make().ret(h, ask()), lambda h: make().paths(700, h), KronosSettings(history=200).check):
             with pytest.raises(ValueError, match=message):
                 question(h)
 

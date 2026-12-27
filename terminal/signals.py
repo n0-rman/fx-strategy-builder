@@ -18,7 +18,7 @@ COLUMNS = ["open", "high", "low", "close", "volume"]
 
 @dataclass(frozen=True)
 class KronosSettings:
-    history: int = 200                  # bars the model reads; near the 512 limit it drags every forecast to the average price
+    history: int = 100                  # bars the model reads; more pulls every forecast towards the average price
     samples: int = 20                   # simulated futures per forecast; more give steadier signals but take longer
     seed: int = 0
     temperature: float = 1.0            # below 1 tamer futures, above 1 wilder ones
@@ -26,7 +26,7 @@ class KronosSettings:
 
     def __post_init__(self):
         for name, kind, low, high, hint in (
-                ("history", Integral, 40, CONTEXT - 1, "200 bars is a good start."),
+                ("history", Integral, 40, CONTEXT - 1, "100 bars is a good start."),
                 ("samples", Integral, 10, 100, "20 is quick, 100 is steadier but about three times slower."),
                 ("seed", Integral, 0, 2**63 - 1, "Any number will do; another one shows how much is luck."),
                 ("temperature", Real, 0.1, 2, "1 is normal."),

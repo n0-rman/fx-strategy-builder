@@ -86,7 +86,7 @@ Frozen dataclass of equal-length numpy arrays, oldest first.
 ### Kronos (`signals.py`)
 
     Kronos(bars, settings, cache, model, lock, on_progress=None)
-    KronosSettings(history=200, samples=20, seed=0, temperature=1.0, top_p=0.9);  settings.check(h)
+    KronosSettings(history=100, samples=20, seed=0, temperature=1.0, top_p=0.9);  settings.check(h)
     kronos.ret(h, where), prob_up(h, where), width(h, where)    one number per bar, NaN where `where` is false
     kronos.paths(i, h) -> (samples, h);  kronos.key(i, h);  kronos.hits, kronos.misses
     fingerprint(model)
