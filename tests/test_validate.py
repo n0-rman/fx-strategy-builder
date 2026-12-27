@@ -11,7 +11,7 @@ import torch
 
 from terminal import data, signals, validate
 from terminal.data import Bars
-from terminal.engine import Costs, Signals, Sizing
+from terminal.engine import Costs, Signals, Sizing, simulate
 from terminal.signals import Kronos, KronosSettings
 from terminal.store import Store
 from terminal.validate import choose, futures, judge_peak, open_holdout, study, verdict, warnings
@@ -323,12 +323,14 @@ def test_the_locked_prices_are_in_no_figure(tmp_path, quick):
 
 
 def test_later_prices_change_no_earlier_choice(store, quick, monkeypatch):
-    bars, tables, train = market(5, edge=0.4), [], validate.train
+    bars, tables, train, rule = market(17, edge=0.4), [], validate.train, Rule()
     monkeypatch.setattr(validate, "train", lambda *given: tables.append(train(*given)) or tables[-1])
-    first = study(bars, Rule(), COSTS, Sizing(), None, store)
+    first = study(bars, rule, COSTS, Sizing(), None, store)
     windows = first["windows"]["list"]
-    moment = int(bars.utc[np.searchsorted(bars.time, windows[1]["test"][0])])      # from the second window on
-    second = study(changed(bars, moment), Rule(), COSTS, Sizing(), None, store)
+    cut = int(np.searchsorted(bars.time, windows[1]["test"][0]))                          # from the second window on
+    before = [simulate(bars, rule.signals(bars, params, None), COSTS, Sizing(), start=100, end=cut) for params in rule.grid()]
+    assert "end" in [run.trades[-1].reason for run in before]        # a trade is open at the cut, how it ends must not be seen
+    second = study(changed(bars, int(bars.utc[cut])), rule, COSTS, Sizing(), None, store)
     assert windows[0] == second["windows"]["list"][0] and first["heatmap"] == second["heatmap"]
     assert windows[1]["params"] == second["windows"]["list"][1]["params"]                 # chosen on what came before the change
     assert windows[1]["total_r"] != second["windows"]["list"][1]["total_r"]

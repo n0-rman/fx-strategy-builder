@@ -439,6 +439,48 @@ def test_a_test_of_kronos_that_cannot_be_done(api):
     assert "Only a backtest" in post(api, "jobs", 400, kind="holdout", run=run)["error"]
 
 
+# ---------- nothing sees the future ----------
+
+AT_ENTRY = ("side", "signal", "entry_time", "entry", "stop", "target", "units", "risk", "forecast", "horizon", "session",
+            "weekday", "volatility", "trend")
+
+
+def test_another_future_changes_nothing_that_was_known(root, tmp_path_factory):
+    """From the price file to the list of trades: joined bars, a rule with averages and Kronos, settings chosen window by window.
+    The other files are the same up to the first price after a signal. From there on they have other prices or opening hours, so
+    that even a peek at the next bar shows. Every file gets a memory of its own, or the first run would answer for it."""
+    folders = [shutil.copytree(root, tmp_path_factory.mktemp("future") / "root") for _ in range(5)]
+    rule = {"text": ASKS.replace("ema(5)", "ema(fast)").replace("ema(20)", "ema(slow)") + CROSS[CROSS.index("params"):]}
+    run = lambda columns: study(Api(FAKE, threading.Lock(), folders.pop()), rule, {**FILE, "columns": columns})
+    now = prices(trend=6e-4)
+    real = run(now)
+    trade = [t for t in real["trades"] if t["volatility"] == "Low" and t["entry_time"] % DAY == 12 * HOUR][-1]
+    n, k = trade["n"], now["time"].index(trade["entry_time"])
+
+    def then(change):
+        new = {name: np.r_[now[name][:k], change(np.array(now[name][k:]))] for name in ("open", "high", "low", "close")}
+        new["open"][k] = now["open"][k]
+        ends = np.array(list(new.values()))
+        new |= {"high": ends.max(axis=0), "low": ends.min(axis=0)}
+        return {**now, **{name: values.tolist() for name, values in new.items()}}
+
+    closed = [i > k and 8 <= t % DAY // HOUR < 12 for i, t in enumerate(now["time"])]
+    futures = {"higher": then(lambda x: x * 1.03), "lower": then(lambda x: x * 0.97),
+               "mirrored": then(lambda x: 2 * now["close"][k - 1] - x),
+               "closed in the morning": {name: [x for x, gone in zip(now[name], closed) if not gone] for name in now}}
+
+    def known(run):
+        windows = [w for w in run["windows"]["list"] if w["test"][0] < trade["entry_time"]]
+        return {"closed": run["trades"][:n - 1], "open": {name: run["trades"][n - 1][name] for name in AT_ENTRY},
+                "settings": [(w["train"], w["test"][0], w["params"], w["note"]) for w in windows], "heatmap": run["heatmap"]}
+
+    assert n > 30 and trade["forecast"] and len(known(real)["settings"]) > 1
+    for name, columns in futures.items():
+        other = run(columns)
+        assert known(other) == known(real), name
+        assert other["trades"][n - 1:] != real["trades"][n - 1:]
+
+
 # ---------- the locked prices, comparing ----------
 
 def test_the_locked_prices_are_opened_once(api):
