@@ -71,6 +71,7 @@ class Kronos:
         self.bars, self.settings, self.cache, self.model, self.lock = bars, settings, cache, model, lock
         self.on_progress = on_progress                  # called with (done, total) after each new forecast; may raise to stop
         self.fingerprint = fingerprint(model)
+        self.first = settings.history - 1               # bars before this one are not asked about
         self.table = np.column_stack([getattr(bars, name) for name in COLUMNS])
         self.ends = {}                                  # (bar, h) -> simulated closes h bars ahead, already looked up
         self.hits = self.misses = 0                     # forecasts found in the cache, forecasts the model had to make
@@ -133,7 +134,7 @@ class Kronos:
         if where.dtype != bool or where.shape != (len(self.bars),):
             raise ValueError(f"`where` must hold one True or False per bar ({len(self.bars)}).")
         out, asked = np.full(len(self.bars), np.nan), np.flatnonzero(where)
-        asked = asked[asked >= self.settings.history - 1]
+        asked = asked[asked >= self.first]
         if len(asked):
             self._look_up([i for i in asked.tolist() if (i, h) not in self.ends], h)
             out[asked] = measure(np.array([self.ends[i, h] for i in asked.tolist()]), self.bars.close[asked])
