@@ -57,7 +57,7 @@ def _dealt_out(r, labels, rng):
 
 def features(bars, trades, kronos):
     """What was known at the signal, and whether it went with better trades: the average R in the lowest, middle and highest
-    third, the rank correlation with R, and how often luck gives one as strong. Moves count in the direction of the trade."""
+    third, the correlation with R, and how often luck gives one as strong. Moves count in the direction of the trade."""
     at = np.searchsorted(bars.time, [t["signal"] for t in trades])
     r, side = np.array([t["r"] for t in trades]), np.array([t["side"] for t in trades])
     span, close = atr(bars, 14), bars.close
@@ -98,9 +98,11 @@ def _ranks(x):
 
 
 def _correlation(a, b):
-    """Rank correlation: do large values go with large ones? One wild value cannot decide it. NaN if one of them never changes."""
+    """Does more of `b` go with a higher rank of `a`? By rank, one wild value of `a` cannot decide it. `b` counts as it is: most
+    losses are near -1 R and differ by their costs alone, and by rank that order would drown everything else. NaN if one of them
+    never changes."""
     with np.errstate(invalid="ignore"):
-        return float(np.corrcoef(_ranks(a), _ranks(b))[0, 1])
+        return float(np.corrcoef(_ranks(a), b)[0, 1])
 
 
 # ---------- Kronos ----------
@@ -142,7 +144,7 @@ def _score(close, starts, ends, h):
                 "rose": float((real > 0)[bucket == k].mean()) if (bucket == k).any() else None}
                for k, (a, b) in enumerate(pairwise(CHANCES))]
     return {"h": h, "direction": float((np.sign(middle) == np.sign(real))[moved].mean()),
-            "correlation": _correlation(middle, real), "error": float(np.abs(middle - real).mean() / np.abs(real).mean()),
+            "correlation": _correlation(middle, _ranks(real)), "error": float(np.abs(middle - real).mean() / np.abs(real).mean()),
             "inside": float(((real >= low) & (real <= high)).mean()),
             "whole": float(_distance(said, real).mean() / _distance(without_view, real).mean()),
             "ranks": np.bincount((said < real[:, None]).sum(axis=1), minlength=ends.shape[1] + 1).tolist(), "chances": chances}

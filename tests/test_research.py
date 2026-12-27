@@ -101,13 +101,17 @@ def told(r, bars=BARS, kronos=None, **more):
     return {f["name"]: f for f in features(bars, trades, kronos)}
 
 
+def rank(x):
+    return np.argsort(np.argsort(x)).astype(float)
+
+
 def test_what_decided_the_trades_is_found():
-    found = told((atr(BARS, 14) / BARS.close)[SIGNALS] * 1e4)["Volatility"]
+    found = told(rank((atr(BARS, 14) / BARS.close)[SIGNALS]))["Volatility"]
     assert found["correlation"] == pytest.approx(1) and found["chance"] == 0 and found["low"] < found["middle"] < found["high"]
 
 
 def test_moves_count_in_the_direction_of_the_trade():
-    found = told(SIDES * (rsi(BARS, 14)[SIGNALS] - 50))
+    found = told(rank(SIDES * (rsi(BARS, 14)[SIGNALS] - 50)))
     assert found["RSI(14)"]["correlation"] == pytest.approx(1)
     assert found["Move of the last 24 bars"]["correlation"] > 0.4                            # a rise lifts both
 
@@ -127,7 +131,7 @@ def test_what_kronos_said_is_a_feature_too():
     said = [close * (1 + rng.normal(rng.normal(0, 1e-3), 1e-3, (20, 12))) for close in last]
     kronos = SimpleNamespace(cache={key: closes.astype(np.float32) for key, closes in zip(keys, said)})
     moves = np.array([np.median(closes[:, -1]) for closes in said]) / last - 1
-    found = told(SIDES * moves, kronos=kronos, forecast=keys)
+    found = told(rank(SIDES * moves), kronos=kronos, forecast=keys)
     assert found["Kronos: expected move"]["correlation"] == pytest.approx(1)
     assert found["Kronos: paths that agree"]["correlation"] > 0.8
     assert abs(found["Kronos: width of the range"]["correlation"]) < 0.3
@@ -141,6 +145,15 @@ def test_what_a_file_does_not_have_is_left_out():
     assert "Volatility" in names and not [name for name in names if "Volume" in name or "Spread" in name]
     assert told(np.ones(len(SIGNALS))) == {}                                                 # every trade ended the same
     assert features(BARS, [traded(i % 3, BARS.time[i + 300]) for i in range(29)], None) == features(BARS, [], None) == []
+
+
+def test_the_costs_of_the_losers_are_not_a_finding():
+    """A loss costs up to 0.1 R more when the market is quiet and the stop is close. Who wins is luck, 3 in 10 do."""
+    rng, lively, found = np.random.default_rng(6), rank((atr(BARS, 14) / BARS.close)[SIGNALS]) / len(SIGNALS), 0
+    for _ in range(100):
+        r = np.where(rng.random(len(SIGNALS)) < 0.3, 1.95, -1.12 + 0.1 * lively)
+        found += told(r)["Volatility"]["chance"] < 0.05
+    assert found <= 12                                                                       # 5, give or take three errors
 
 
 def test_luck_rarely_makes_a_feature():
