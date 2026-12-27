@@ -322,16 +322,17 @@ class Api:
 
     def accuracy(self, spec, progress):
         (bars, kronos), dataset = self.prices(spec, progress), self.dataset(spec["dataset"])
-        result = research.accuracy(bars, kronos, spec["horizons"], *validate.judged(bars, self.store), progress)
+        first, end = validate.judged(bars, self.store)
+        result = research.accuracy(bars, kronos, spec["horizons"], first, end, progress)
         summary = {"name": "Kronos", "symbol": bars.symbol, "step": bars.step, "verdict": result["verdict"]["word"],
-                   "dataset": dataset.id, "forecasts": result["forecasts"]}
+                   "until": int(bars.utc[end - 1]) + bars.step, "dataset": dataset.id, "forecasts": result["forecasts"]}
         return self.store.save_run("accuracy", spec, summary, clean({**result, "data": about(dataset)}))
 
     def keep(self, kind, spec, result):
         """Puts a finished backtest into the research log and returns its id."""
         net, daily, dataset = result["figures"]["net"], result.pop("daily", None), self.dataset(spec["dataset"])
         summary = {"name": spec["strategy"]["name"], "symbol": dataset.symbol, "step": spec["step"],
-                   "verdict": result["verdict"]["word"],
+                   "verdict": result["verdict"]["word"], "until": result.pop("until", 0),
                    **{k: net[k] for k in ("trades", "expectancy_r", "growth", "max_drawdown")}}
         return self.store.save_run(kind, spec, clean(summary), clean({**result, "data": about(dataset)}), daily)
 
@@ -401,8 +402,11 @@ class Api:
             if action == "start":
                 self.begin(str(key), now)
             else:                                       # without a run it stops every session
-                for session in self.store.papers():
-                    if key in (None, session["id"]) and not session["periods"][-1]["to"]:
+                sessions = [session for session in self.store.papers() if key in (None, session["id"])]
+                if key is not None and not sessions:
+                    raise Refused("This backtest is not being traded on paper, so there is nothing to stop.", 404)
+                for session in sessions:
+                    if not session["periods"][-1]["to"]:
                         self.follow(paper.stop(session, now))
             return self.papers(None)
 
@@ -438,11 +442,15 @@ class Api:
                     self.follow(paper.take(session, known, at_step(dataset.bars, step), dataset.name, now))
 
     def follow(self, session):
-        """Trades a session on and keeps it. If that is not possible any more it says why, and what it had done stays."""
+        """Trades a session on and keeps it. If that is not possible it says why, and what it had done stays. Whatever fails, the
+        price file or the Stop that led here still counts."""
         try:
             session = self.trade_on(session)
         except ValueError as e:
             session = {**session, "error": str(e)}
+        except Exception as e:
+            traceback.print_exc()
+            session = {**session, "error": f"{type(e).__name__}: {e}. The next price file tries again."}
         self.store.save_paper(session)
 
     def trade_on(self, session):

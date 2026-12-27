@@ -586,10 +586,11 @@ def check_lookahead(strategy, bars, params, kronos=None):
             then = strategy.fresh().signals(other, params, kronos and replay(kronos, len(bars), end, answers))
             if spot := first_difference(said, then, end):
                 when = str(np.datetime64(int(bars.time[spot[1]]), "s"))[:16].replace("T", " ")
+                given = ", ".join(f"{name} {value}" for name, value in params.items())
                 raise strategy.error(spot[0], (
-                    f"This looks into the future. Its value at bar {spot[1]:,} ({when}) changes when {change} after bar "
-                    f"{end - 1:,}. At the close of a bar only that bar and earlier ones are known. Look for shift(-1), [i + 1], "
-                    "or a highest, average or rank of the whole file."))
+                    f"This looks into the future{given and f' with {given}'}. Its value at bar {spot[1]:,} ({when}) changes when "
+                    f"{change} after bar {end - 1:,}. At the close of a bar only that bar and earlier ones are known. Look for "
+                    "shift(-1), [i + 1], or a highest, average or rank of the whole file."))
 
 
 def first_difference(a, b, end):

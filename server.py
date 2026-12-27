@@ -71,8 +71,10 @@ def prepare(candles, step_s):
 
 
 def forecast(body):
-    step_s = int(body.get("interval_minutes", 30)) * 60
-    steps = int(body.get("steps", 48))
+    try:
+        step_s, steps = int(body.get("interval_minutes", 30)) * 60, int(body.get("steps", 48))
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError("interval_minutes and steps must be whole numbers.") from None
     if step_s < 60:
         raise ValueError("interval_minutes must be at least 1.")
     if not 1 <= steps <= MAX_STEPS:
@@ -107,9 +109,12 @@ class Handler(SimpleHTTPRequestHandler):
     def send_head(self):                                # GET and HEAD of files; the resolved path decides, so ../ cannot help
         path = Path(self.translate_path(self.path))
         top = path.relative_to(self.directory).parts[:1]
-        if (top and top[0] not in PUBLIC) or (top and path.is_dir()):
+        try:
+            if (top and top[0] not in PUBLIC) or (top and path.is_dir()):
+                return self.send_error(404)
+            return super().send_head()
+        except (OSError, ValueError):                   # too long a name, or one with a zero byte: the system does not even look
             return self.send_error(404)
-        return super().send_head()
 
     def end_headers(self):
         # Fonts and the chart library never change; everything else is re-checked (a quick 304 when unchanged).
@@ -139,9 +144,12 @@ class Handler(SimpleHTTPRequestHandler):
 
     def body(self):
         size = int(self.headers.get("Content-Length") or 0)
-        if size > MAX_BODY:
+        if not 0 <= size <= MAX_BODY:
             raise ValueError("That request is too large. Try a shorter history.")
-        body = json.loads(self.rfile.read(size))
+        try:
+            body = json.loads(self.rfile.read(size))
+        except RecursionError:
+            raise ValueError("That request is nested too deeply.") from None
         if not isinstance(body, dict):
             raise ValueError("A request must be a JSON object.")
         return body

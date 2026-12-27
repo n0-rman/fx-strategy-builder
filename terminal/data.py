@@ -39,6 +39,12 @@ class Bars:
     step: int                           # seconds per bar
     symbol: str = ""
 
+    def __post_init__(self):
+        for name in FIELDS:                             # read-only: a strategy must not change the prices it is traded on
+            values = getattr(self, name).view()
+            values.flags.writeable = False
+            object.__setattr__(self, name, values)
+
     def __len__(self):
         return len(self.time)
 

@@ -84,6 +84,8 @@ def test_finer_data_is_grouped_and_the_unfinished_bar_dropped():
     (dict(steps=0), "steps must be between"),
     (dict(steps=481), "steps must be between"),
     (dict(interval_minutes=0), "interval_minutes must be at least 1"),
+    (dict(steps=None), "must be whole numbers"), (dict(interval_minutes=[30]), "must be whole numbers"),
+    (dict(steps=float("inf")), "must be whole numbers"),
     (dict(candles=candles(200, step=3600)), "60-minute bars"),
     (dict(candles=[dict(time=1, open=1)]), "Each candle needs"),
 ])

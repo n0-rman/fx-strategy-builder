@@ -327,10 +327,17 @@ def without(bars, rows):
     return replace(bars, **{field: getattr(bars, field)[keep] for field in FIELDS})
 
 
-def test_missing_and_additional_bars_count_as_different():
+def test_missing_bars_count_as_different():
     bars, old = walk(600), walk(600).cut(500)
     assert fed(NEW, old, (without(bars, (100, 101)), before(9000)))["files"][0]["differ"] == 2
-    assert fed(NEW, without(old, (100, 101)), (bars, before(9000)))["files"][0]["differ"] == 2
+
+
+def test_a_file_that_fills_a_hole_still_fits():
+    """A file with a hole gets the advice to export it again without one. That file must not be taken for another source."""
+    bars, hole = walk(700), range(520, 560)
+    session = fed(NEW, walk(700).cut(500), (without(bars.cut(600), hole), before(9000)), (bars, before(9000)))
+    assert [file.get("differ") for file in session["files"]] == [0, 0]
+    assert same(paper.known(session, walk(700).cut(500)), without(bars, hole)), "what was traded on stays as it was"
 
 
 @pytest.mark.parametrize("file, why", [

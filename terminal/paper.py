@@ -45,10 +45,10 @@ def take(session, bars, new, name, now):
     begin, end = np.searchsorted(new.utc, [bars.utc[-1], now - new.step], side="right")
     if begin >= end:
         return session
-    old, again = bars.part(np.searchsorted(bars.utc, new.utc[0]), None), new.part(np.searchsorted(new.utc, bars.utc[0]), begin)
+    old, again = bars.part(np.searchsorted(bars.utc, new.utc[0]), None), new.cut(begin)
     _, i, j = np.intersect1d(old.utc, again.utc, return_indices=True)
     moved = np.any([getattr(old, price)[i] != getattr(again, price)[j] for price in PRICES], axis=0)
-    differ, refused = len(old) + len(again) - 2 * len(i) + int(moved.sum()), None
+    differ, refused = len(old) - len(i) + int(moved.sum()), None       # a bar only the file has fills a hole of an earlier one
     if len(i) < SHARED:
         refused = (f"It has {len(i)} bars in common with the prices this session knows, and {SHARED} are needed to compare them. "
                    f"Load a file that begins well before {str(np.datetime64(int(bars.time[-1]), 's'))[:10]}.")

@@ -433,8 +433,9 @@ def test_worst_and_best_are_prices_that_surely_came_before_the_exit(runs):
 def test_a_level_is_found_however_long_it_takes(wait):
     """The engine looks at 64 bars, then at 256, then at 1,024."""
     bars = restless(0)
-    bars.low[1 + wait] -= 0.0020
-    trade, = simulate(bars, one_long(0, 0.0020), FREE, Sizing()).trades
+    low = bars.low.copy()
+    low[1 + wait] -= 0.0020
+    trade, = simulate(replace(bars, low=low), one_long(0, 0.0020), FREE, Sizing()).trades
     assert (trade.exit_bar, trade.reason) == (1 + wait, "stop")
 
 

@@ -1096,6 +1096,14 @@ def test_honest_strategies_pass(tmp_path, examples):
         check_lookahead(s, BARS, s.defaults)
 
 
+@pytest.mark.parametrize("line", ["bars.high[50:] *= 2", "bars.close.sort()", "bars.part(5, None).low[:] = 1"])
+def test_a_strategy_cannot_change_the_prices_it_is_traded_on(tmp_path, line):
+    s, before = plugin(tmp_path, line), BARS.high.copy()
+    with pytest.raises(StrategyError, match="read-only"):
+        s.signals(BARS, s.defaults)
+    assert np.array_equal(BARS.high, before)
+
+
 def test_a_strategy_that_changes_its_mind_is_caught(tmp_path):
     s = plugin(tmp_path, "long = up & (np.random.default_rng().random(len(up)) < .5)")
     with pytest.raises(StrategyError, match=r"idea\.py, long: This is different each time although the prices are the same"):

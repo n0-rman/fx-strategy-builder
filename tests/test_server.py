@@ -31,6 +31,7 @@ def ask(port, method, path, host=None, body=None, kind="application/json"):
     "/.git/config", "/.git/HEAD", "/data/", "/data/EURUSD_M30.csv", "/server.py", "/terminal/data.py", "/weights/",
     "/runs/terminal.db", "/cache/x",
     "/fonts/", "/fonts/../data/EURUSD_M30.csv", "/fonts/..%2f.git/config", "/vendor/%2e%2e/server.py", "/.env", "/Kronos/LICENSE",
+    "/js/%00", "/js/common.js%00", "/%00", f"/js/{'a' * 5000}",
 ])
 def test_private_paths_are_not_served(port, path):
     assert ask(port, "GET", path)[0] == 404
@@ -79,9 +80,17 @@ def test_what_goes_to_the_api(port, told, capsys):
     assert tell("POST", "/api/busy", body=b"{}") == (409, ["POST", "/api/busy", {}])
     for body in (b"[1]", b'"x"', b"1", b"null"):
         assert tell("POST", "/api/check", body=body) == (400, {"error": "A request must be a JSON object."})
-    assert tell("POST", "/api/check", body=b"{")[0] == 400
+    assert tell("POST", "/api/check", body=b"{")[0] == tell("POST", "/api/check", body=b'{"a":' * 100_000)[0] == 400
     assert tell("POST", "/api/check", body=b"{}", kind="text/plain")[0] == 415
     assert tell("GET", "/api/broken") == (500, {"error": "KeyError: 'x'"}) and "Traceback" in capsys.readouterr().err
+
+
+def test_a_request_of_an_impossible_length_is_refused(port, told):
+    """With -1 the server would wait for more until the caller hangs up."""
+    with socket.create_connection(("127.0.0.1", port), timeout=10) as caller:
+        caller.sendall(b"POST /api/check HTTP/1.0\r\nHost: localhost\r\nContent-Type: application/json\r\n"
+                       b"Content-Length: -1\r\n\r\n{}")
+        assert caller.recv(12) == b"HTTP/1.0 400"
 
 
 def test_a_reply_never_holds_what_json_does_not_know(port, told):

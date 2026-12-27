@@ -15,6 +15,7 @@ import pandas as pd
 from terminal import data, metrics, research
 from terminal.engine import Result, Signals, Sizing, simulate
 from terminal.metrics import MARGIN, MIN_SIDE, MIN_TRADES, NORMAL, YEAR
+from terminal.strategy import check_lookahead
 
 DAY = 86400
 CLEAN = 1_719_792_000                                   # 1 July 2024 in UTC: Kronos was trained on prices up to June 2024
@@ -25,7 +26,7 @@ LEVELS = 50, 75, 90, 95, 99                             # percentiles of the dra
 OPENED = "Tried once, with the settings chosen before them. They cannot be used for a test again."
 KEPT = "Kept back for one last test: open them once, when you have stopped changing the strategy. No figure uses them."
 TRIED = "This run was tried on them once. The result is in the list of runs. They cannot be used for a test again."
-SEEN = "Another run already looked at these prices, so they can no longer prove anything. Only newer prices can."
+SEEN = "Another run already looked at these prices, so they can no longer prove anything. Paper trading on newer ones can."
 ELSEWHERE = "Not worked out for the last test. The run that it belongs to has it."
 
 
@@ -40,14 +41,15 @@ class Stretch(NamedTuple):
 
 def study(bars, strategy, costs, sizing, kronos, store, equity=10_000.0, progress=lambda *_: None, seed=0):
     """Everything about one strategy on one price file: the run result of docs/architecture.md without what only the caller knows
-    (id, created, kind, spec, data). `daily` is extra: the unseen returns the store keeps to recognise later tries."""
+    (id, created, kind, spec, data). Two parts are extra and for the store: `daily` holds the unseen returns, to recognise later
+    tries, and `until` is the end of the last bar that was used, so that nobody locks these prices as new later."""
     grid, first = strategy.grid(), strategy.warmup()
     clean = int(np.searchsorted(bars.utc, CLEAN)) if strategy.uses_kronos else 0
     lock = store.holdout(bars.symbol)
-    held = locked_part(bars, lock)
+    held, looked = locked_part(bars, lock), lock and lock["run"]
     check_length(bars, first, clean, held)
     if not lock:
-        held = newest_fifth(bars, clean)
+        held, looked = to_lock(bars, clean, store)
     seen, oracle = up_to(held[0] if held else len(bars), bars, kronos)
     ask(seen, strategy, oracle, grid, progress)
     months, cuts = plan(seen, strategy, oracle, costs, sizing)
@@ -60,8 +62,9 @@ def study(bars, strategy, costs, sizing, kronos, store, equity=10_000.0, progres
     table = train(seen, signals, grid, begin, cuts, costs, sizing, progress)
     if basis == "unseen":                               # the last column, everything before the locked prices, freezes `used`
         chosen = [choose(grid, strategy.defaults, column) for column in table["score"].T]
-        stretches = [Stretch(a, b, params, signals(params), note) for (a, b), (params, note) in zip(pairwise(cuts), chosen)]
         used = chosen[-1][0]
+        check_traded(strategy, seen, oracle, [params for params, _ in chosen], progress)
+        stretches = [Stretch(a, b, params, signals(params), note) for (a, b), (params, note) in zip(pairwise(cuts), chosen)]
     else:
         used = strategy.defaults
         stretches = [Stretch(begin, len(seen), used, signals(used))]
@@ -74,7 +77,7 @@ def study(bars, strategy, costs, sizing, kronos, store, equity=10_000.0, progres
         why |= dict.fromkeys(("random", "monte_carlo", "deflated"), f"Needs {MIN_TRADES} trades, so far {net['trades']}.")
     elif basis == "all":
         why["deflated"] = "Only a result on unseen prices can be corrected for the number of versions tried."
-    result["daily"] = result["deflated"] = None
+    result["daily"], result["deflated"], result["until"] = None, None, int(seen.utc[-1]) + seen.step
     if basis == "unseen":
         days, closes = metrics.daily(seen, run.start, run.equity)
         result["daily"] = days, metrics.changes(equity, closes)
@@ -90,7 +93,7 @@ def study(bars, strategy, costs, sizing, kronos, store, equity=10_000.0, progres
                       "without_kronos": without_kronos(seen, strategy, stretches, costs, sizing, net["years"], seed),
                       "buy_hold": buy_and_hold(seen, run, costs, equity)},
         "monte_carlo": futures(run.trades, net["per_year"], seed, progress) if enough else None,
-        "holdout": holdout(bars, held, lock),
+        "holdout": holdout(bars, held, lock, looked),
         "breakdowns": research.breakdowns(result["trades"], seed), "features": research.features(seen, result["trades"], oracle),
     }
     if strategy.uses_kronos and not result["baselines"]["without_kronos"]:
@@ -102,6 +105,8 @@ def study(bars, strategy, costs, sizing, kronos, store, equity=10_000.0, progres
     result["warnings"] = warnings(result, sizing, len(old))
     if held and not lock:                               # only now, so that a cancelled run leaves nothing behind
         store.lock_holdout(bars.symbol, int(bars.utc[held[0]]), int(bars.utc[held[1] - 1]))
+        if looked:
+            store.open_holdout(bars.symbol, looked)
     return result
 
 
@@ -131,7 +136,7 @@ def open_holdout(bars, strategy, costs, sizing, kronos, store, equity, study, pr
         "baselines": {"random": None, "without_kronos": None, "buy_hold": buy_and_hold(known, run, costs, equity)},
         "deflated": study["deflated"] and metrics.deflated_sharpe(
             unseen, store.attempts(bars.symbol, int(days[0]), int(days[-1]))),
-        "holdout": holdout(bars, held, lock), "breakdowns": research.breakdowns(result["trades"]),
+        "holdout": holdout(bars, held, lock, lock["run"]), "breakdowns": research.breakdowns(result["trades"]),
         "features": research.features(known, result["trades"], oracle),
     }
     result["why"] |= dict.fromkeys(("heatmap", "monte_carlo", "random", "without_kronos"), ELSEWHERE)
@@ -162,11 +167,22 @@ def judged(bars, store):
 
 
 def locked_part(bars, lock):
-    """(start, end) of the bars that are locked for this instrument, None if this file has none of them."""
+    """(start, end) of the bars that are locked for this instrument, None if this file has none of them. A longer bar that begins
+    before the locked prices and ends among them is one of them."""
     if not lock:
         return None
-    start, end = np.searchsorted(bars.utc, [lock["first"], lock["last"] + 1]).tolist()
+    start = int(np.searchsorted(bars.utc + bars.step, lock["first"], side="right"))
+    end = int(np.searchsorted(bars.utc, lock["last"], side="right"))
     return (start, end) if start < end else None
+
+
+def to_lock(bars, clean, store):
+    """((start, end), run): the bars to lock for this instrument, and the run that has already shown them, None if they are
+    untouched. Prices that a run on a short file or a test of Kronos has shown are left out, if a quarter remains without them."""
+    start, end = newest_fifth(bars, clean)
+    until, run = store.shown(bars.symbol)
+    after = max(start, int(np.searchsorted(bars.utc, until)))
+    return ((after, end), None) if end - after >= (end - start) / 4 else ((start, end), run)
 
 
 def newest_fifth(bars, clean):
@@ -184,6 +200,14 @@ def check_length(bars, first, clean, locked):
     if end < clean + 2:
         raise ValueError(f"Kronos learned from prices up to June 2024, and {part} has none after that, so this strategy cannot "
                          "be judged on it. Load newer prices or take the Kronos conditions out.")
+
+
+def check_traded(strategy, bars, kronos, chosen, progress):
+    """Raises if a Python strategy sees the future with one of the settings it is traded with. The text language cannot."""
+    other = {str(params): params for params in chosen if params not in (None, strategy.defaults)} if strategy.path else {}
+    for i, params in enumerate(other.values()):
+        progress("Checking that the strategy cannot see the future", i, len(other))
+        check_lookahead(strategy, bars, params, kronos)
 
 
 def up_to(end, bars, kronos):
@@ -512,8 +536,8 @@ def judge_peak(average, score):
     return [row, column], state, note
 
 
-def holdout(bars, held, lock):
-    """The locked prices and whether an earlier run has looked at them. `held` is where they are in this file, None if nowhere."""
+def holdout(bars, held, lock, looked):
+    """The locked prices: `held` is where they are in this file, None if nowhere, and `looked` the run that has seen them."""
     if not held:
         day = lambda t: str(np.datetime64(t, "s"))[:10]
         note = ("This file is too short to keep prices back for a last test." if not lock else
@@ -521,12 +545,11 @@ def holdout(bars, held, lock):
                 "there is no last test here.")
         return {"state": "none", "first": None, "last": None, "note": note, "run": None}
     first, last = held
-    seen = bool(lock and lock["run"])
-    note = SEEN if seen else KEPT
+    note = SEEN if looked else KEPT
     if last < len(bars):
         note += f" The {len(bars) - last:,} newer bars after them are not used yet."
-    return {"state": "seen" if seen else "locked", "first": int(bars.time[first]), "last": int(bars.time[last - 1]), "note": note,
-            "run": lock["run"] if seen else None}
+    return {"state": "seen" if looked else "locked", "first": int(bars.time[first]), "last": int(bars.time[last - 1]),
+            "note": note, "run": looked}
 
 
 # ---------- the verdict ----------

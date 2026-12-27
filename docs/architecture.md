@@ -84,6 +84,11 @@ Frozen dataclass of equal-length numpy arrays, oldest first.
     save_paper(session), paper(id), papers()         paper trading; a session has the id of its run
 
 `spec` repeats a run exactly: dataset id, timeframe, strategy text, costs, sizing, account, Kronos settings, seed, code version, model fingerprint, versions.
+Only prices locked since then are missing in the repeat.
+
+The locked prices are the newest fifth of the time a strategy can be judged on, at most six months, for good. The first backtest that keeps
+prices back locks them for its pair, whatever the strategy or the timeframe. What an earlier run or a test of Kronos has shown is left out; if
+less than a quarter would remain, the prices are locked as `seen` and prove nothing.
 
 ### Kronos (`signals.py`)
 
@@ -111,6 +116,7 @@ A Python file in `strategies/` holds one class that extends `Strategy` and write
 | target | float64 | distance in price from the entry fill; NaN means none |
 
     name, text, defaults {name: value}, params {name: [values]}, risk, timeframe (seconds or None), uses_kronos, kronos (KronosSettings)
+    path                        of a Python file, None for the text language, which cannot look ahead
     grid()                      every allowed parameter set, as a list of dicts
     warmup()                    bars before the first signal, for the whole grid
     horizons()                  how far ahead Kronos is asked
@@ -243,7 +249,7 @@ that run, and only bars that opened after Start was pressed count. It needs a ru
   backtest (`validate.trade_through`, `rows`, `curve`, `metrics.figures`), so nothing can drift away from the record.
 - With a strategy that uses Kronos the reply to a price file waits for the forecasts of the new bars, about 0.2 s each.
 - A bar counts when it is over. It is stored with the moment it came in, and no later file changes it.
-- A file must share 50 bars with the known ones. If more than 5 of them and more than 1% are missing, added or different, it is
+- A file must share 50 bars with the known ones. If more than 5 of them and more than 1% are missing or different, it is
   refused. If fewer are, the page says so and the session keeps what it had seen.
 - The fall is counted in R after every closed trade, from the highest point since the last Start. Beyond the 95th percentile of
   `monte_carlo.year_drawdown_r` it is an alert. Beyond the 99th nothing more is opened until the person presses Start, and the fall begins
@@ -279,7 +285,7 @@ computer the server answers with a plain 403.
 | POST /api/jobs | `{kind: "study", dataset, strategy: {file} or {text}, costs, sizing, kronos, equity}`, `{kind: "holdout", run}` or `{kind: "accuracy", dataset, step?}` -> `{id}`; 409 while one runs |
 | GET /api/jobs/ID | `{id, kind, state: "running" / "done" / "failed" / "cancelled", stage, done, total, seconds_left, error, problems, run}` |
 | POST /api/jobs/ID/cancel | the same; the job stops at its next step |
-| GET /api/runs | `[{id, created, kind, name, symbol, step, verdict, trades, expectancy_r, growth, max_drawdown}]` |
+| GET /api/runs | `[{id, created, kind, name, symbol, step, verdict, until, trades, expectancy_r, growth, max_drawdown}]`; `until`: end of the last bar it used, in UTC |
 | GET /api/runs/ID | the run result, or the test of Kronos; `holdout` is `seen` as soon as another run of the pair has opened the locked prices |
 | GET /api/runs/ID/forecast/N | `{signal, times, low, mid, high, paths}`: what Kronos said at the signal of trade N, from the store |
 | POST /api/compare | `{runs: [id]}` -> `{runs, day, curves, correlation}`: accounts on shared days, correlation of daily returns |

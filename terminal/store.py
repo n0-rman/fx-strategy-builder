@@ -104,6 +104,12 @@ class Store:
         """Every run without its spec and its result."""
         return [unpacked(row) for row in self._ask("SELECT id, created, kind, summary FROM runs ORDER BY rowid DESC")]
 
+    def shown(self, symbol):
+        """(moment, run): how far the runs and the tests of Kronos of this instrument have shown its prices, in UTC seconds, and
+        the one that went furthest."""
+        found = self._ask("SELECT summary, id FROM runs WHERE symbol = ?", symbol)
+        return max(((json.loads(summary).get("until", 0), run) for summary, run in found), default=(0, None))
+
     def attempts(self, symbol, first, last):
         """[(days, returns)] of every earlier study of this instrument tried on some of the days from `first` to `last`."""
         found = self._ask("SELECT days, returns FROM runs WHERE kind = 'study' AND symbol = ? AND first <= ? AND last >= ?",

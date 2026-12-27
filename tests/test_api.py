@@ -256,14 +256,15 @@ def test_a_study_from_the_inputs_to_the_list_of_runs(api, root, tmp_path):
     assert set(spec["versions"]) == {"python", "numpy", "pandas", "torch"}
     alone = validate.study(dataset.bars, load_yaml(CROSS), api.tools(spec, print)[2], Sizing(risk=0.02, max_leverage=20), None,
                            Store(tmp_path / "other.db"), 5000)
-    del alone["daily"]
+    del alone["daily"], alone["until"]
     known = get(api, "setup")["datasets"][0]
     assert run == {**json.loads(json.dumps(clean(alone))), "data": known, **{k: run[k] for k in ("id", "created", "spec")},
                    "kind": "study"}
     net = run["figures"]["net"]
     assert net["trades"] > 100 and run["basis"] == "unseen"
+    used = [t for t in FILE["columns"]["time"] if t < run["holdout"]["first"]]
     assert get(api, "runs") == [{"id": run["id"], "created": run["created"], "kind": "study", "name": "cross", "symbol": "EURUSD",
-                                 "step": HOUR, "verdict": run["verdict"]["word"],
+                                 "step": HOUR, "verdict": run["verdict"]["word"], "until": used[-1] + HOUR,
                                  **{k: net[k] for k in ("trades", "expectancy_r", "growth", "max_drawdown")}}]
 
 
@@ -380,6 +381,35 @@ def test_a_python_strategy_that_looks_ahead_is_stopped(api, root):
     job = finished(api, post(api, "jobs", kind="study", dataset=data, strategy={"file": "peek.py"})["id"])
     assert job["state"] == "failed" and "looks into the future" in job["error"] and job["problems"]
     assert get(api, "runs") == []
+
+
+SLY = """
+import numpy as np
+import pandas as pd
+from terminal.engine import Signals
+from terminal.expression import atr, sma
+from terminal.strategy import Strategy
+class Sly(Strategy):
+    params = {"length": [10, 20], "delay": [0, -3]}
+    def warmup(self):
+        return 40
+    def decide(self, bars, params, kronos):
+        line = pd.Series(sma(bars, params["length"])).shift(params["delay"]).to_numpy()
+        up = np.diff(line, prepend=np.nan) > 0
+        turn = up != np.append(False, up[:-1])
+        return Signals(up & turn, ~up & turn, ~up & turn, up & turn, 2 * atr(bars, 14), np.nan)
+"""
+
+
+def test_every_setting_that_gets_traded_is_checked(api, root):
+    """Its default setting is honest. The other one knows the next three bars, so it wins every choice of settings."""
+    (root / "strategies" / "sly.py").write_text(SLY)
+    data = post(api, "datasets", **FILE)["id"]
+    job = finished(api, post(api, "jobs", kind="study", dataset=data, strategy={"file": "sly.py"})["id"])
+    assert job["state"] == "failed" and "looks into the future" in job["error"] and "delay -3" in job["error"]
+    assert get(api, "runs") == [] and api.store.holdout("EURUSD") is None
+    (root / "strategies" / "sly.py").write_text(SLY.replace("[0, -3]", "[0, 3]"))
+    assert study(api, {"file": "sly.py"})["windows"]["list"]
 
 
 # ---------- how good Kronos is ----------
@@ -505,6 +535,35 @@ def test_the_locked_prices_are_opened_once(api):
     assert "already been tried" in finished(api, again(run["id"]))["error"]
     assert "Only a backtest" in post(api, "jobs", 400, kind="holdout", run=last["id"])["error"]
     assert "no such run" in post(api, "jobs", 404, kind="holdout", run="0123")["error"]
+
+
+def test_prices_that_were_shown_before_are_not_kept_back_as_new(api):
+    """A file too short for test windows shows all its prices. Of a longer one that ends there nothing untouched is left."""
+    newest = {**TRENDS, "columns": {name: values[-2000:] for name, values in TRENDS["columns"].items()}}
+    short = study(api, file=newest)
+    assert (short["basis"], short["holdout"]["state"]) == ("all", "none") and api.store.holdout("EURUSD") is None
+    run = study(api, file=TRENDS)
+    lock = api.store.holdout("EURUSD")
+    assert (run["holdout"]["state"], run["holdout"]["run"], run["holdout"]["note"]) == ("seen", short["id"], validate.SEEN)
+    assert lock["run"] == short["id"] and lock["first"] < newest["columns"]["time"][-1] == lock["last"]
+    assert run["verdict"]["reasons"][-1] == {"ok": None, "text": validate.SEEN}
+    last = get(api, f"runs/{finished(api, post(api, 'jobs', kind='holdout', run=run['id'])['id'])['run']}")
+    assert last["holdout"]["state"] == "seen" and last["figures"]["net"]["total_r"] > 0
+    assert last["verdict"]["word"] != "Passes these tests" and not last["verdict"]["reasons"][-1]["ok"]
+
+
+def test_the_locked_prices_begin_after_what_a_test_of_kronos_showed(api):
+    """It may use more of a file than a backtest without Kronos, which counts the time before July 2024 too."""
+    data = post(api, "datasets", **FILE)["id"]
+    tested = get(api, f"runs/{finished(api, post(api, 'jobs', kind='accuracy', dataset=data)['id'])['run']}")
+    alone = Api(FAKE, threading.Lock(), api.root / "alone")
+    shutil.copytree(api.root / "strategies", alone.root / "strategies")
+    shutil.copy(ROOT / "instruments.yaml", alone.root)
+    study(alone)
+    assert alone.store.holdout("EURUSD")["first"] < tested["last"], "without the test, more would have been locked"
+    assert study(api)["holdout"]["state"] == "locked"
+    lock = api.store.holdout("EURUSD")
+    assert tested["last"] < lock["first"] < tested["last"] + 4 * DAY and lock["last"] == FILE["columns"]["time"][-1]
 
 
 def test_a_strategy_that_would_stay_out_is_not_tried_on_the_locked_prices(api):
@@ -682,6 +741,32 @@ def test_a_session_that_cannot_go_on_keeps_what_it_did(api, root):
     assert broken["state"] == "error" and "other results" in broken["error"] and len(broken["trades"]) == len(healed["trades"])
     assert "other results" in post(api, "paper", action="stop")[0]["error"]
     assert get(api, "paper")[0]["state"] == "stopped"
+
+
+def test_a_model_that_fails_holds_up_no_price_file_and_no_stop(api, monkeypatch):
+    def broken(*asked, **settings):
+        raise RuntimeError("out of memory")
+
+    started(api, {"file": "asks.yaml"})
+    before = fed(api, KNOWN + 400)
+    monkeypatch.setattr(signals, "predict_paths", broken)
+    failed = fed(api, KNOWN + 900)
+    assert failed["state"] == "error" and "out of memory" in failed["error"] and failed["trades"] == before["trades"]
+    assert get(api, "setup")["datasets"][0]["last"] == LIVE["columns"]["time"][KNOWN + 899]
+    monkeypatch.setattr(signals, "predict_paths", walks)
+    healed = fed(api, KNOWN + 1000)
+    assert (healed["state"], healed["error"]) == ("running", None) and len(healed["trades"]) > len(before["trades"])
+    monkeypatch.setattr(signals, "predict_paths", broken)
+    fed(api, KNOWN + 1400)
+    assert post(api, "paper", action="stop")[0]["state"] == get(api, "paper")[0]["state"] == "stopped"
+
+
+def test_a_stop_that_would_stop_nothing_says_so(api):
+    run = started(api)
+    for wrong in ("0123", [run["id"]], 7):
+        assert "not being traded" in post(api, "paper", 404, action="stop", run=wrong)["error"]
+    assert get(api, "paper")[0]["state"] == "waiting"
+    assert [post(api, "paper", action="stop", run=run["id"])[0]["state"] for _ in range(2)] == ["stopped"] * 2
 
 
 def test_a_stop_counts_from_the_moment_it_was_pressed(api):

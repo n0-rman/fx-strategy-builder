@@ -24,6 +24,7 @@ FIGURES = ("trades wins losses win_rate avg_win_r avg_loss_r expectancy_r expect
            "money growth max_drawdown drawdown_days recovered losing_streak streak_low streak_high sharpe sharpe_margin sortino "
            "calmar years per_year")
 LEVELS = "50 75 90 95 99"
+EXTRA = "daily", "until"                                # for the store, not for the page
 CONTRACT = {                                            # the run result of docs/architecture.md, without what the API adds
     "": "strategy basis windows funnel figures why costs counts curve trades heatmap monte_carlo baselines stress deflated "
         "holdout breakdowns features verdict warnings",
@@ -50,7 +51,7 @@ CONTRACT = {                                            # the run result of docs
 class Rule:
     """The strategy contract without a file: buys when the volume is very high and sells when it is very low. With `forecast`
     it also needs Kronos to agree."""
-    name, text, risk, timeframe = "volume", 'entry_long: "volume > 1 - q"', 0.01, None
+    name, text, path, risk, timeframe = "volume", 'entry_long: "volume > 1 - q"', None, 0.01, None
 
     def __init__(self, params=None, defaults=None, forecast=False):
         self.params = {"q": [0.01, 0.02, 0.03], "k": [1.0, 1.5, 2.0]} if params is None else params
@@ -137,13 +138,13 @@ def another(store):
 def keep(store, result):
     """What the API does with a finished study."""
     result = dict(result)
-    daily = result.pop("daily")
-    return {**result, "id": store.save_run("study", {}, {"symbol": "TEST"}, result, daily)}
+    daily, until = result.pop("daily"), result.pop("until")
+    return {**result, "id": store.save_run("study", {}, {"symbol": "TEST", "until": until}, result, daily)}
 
 
 def plain(result):
     """The result as JSON text; fails on NaN, infinity and numpy's own types."""
-    return json.dumps({name: value for name, value in result.items() if name != "daily"}, allow_nan=False, sort_keys=True)
+    return json.dumps({name: value for name, value in result.items() if name not in EXTRA}, allow_nan=False, sort_keys=True)
 
 
 def check_contract(result):
@@ -156,7 +157,7 @@ def check_contract(result):
             assert set(value) == set(CONTRACT[path].split()), path
             for name, item in value.items():
                 look(item, f"{path}.{name}".lstrip("."))
-    look({name: value for name, value in result.items() if name != "daily"}, "")
+    look({name: value for name, value in result.items() if name not in EXTRA}, "")
     plain(result)
 
 
@@ -322,6 +323,17 @@ def test_the_locked_prices_are_in_no_figure(tmp_path, quick):
     assert first["figures"]["net"]["trades"] > 100
     assert plain(first) == plain(second)
     assert all(np.array_equal(a, b) for a, b in zip(first["daily"], second["daily"]))
+
+
+def test_a_longer_bar_with_locked_minutes_in_it_is_locked_too(tmp_path, quick):
+    """The prices were locked by a strategy on bars of 15 minutes, at a quarter past an hour. How that hour ended is locked."""
+    bars, results = market(3, edge=0.6), []
+    hour = int(bars.utc[-3000])
+    for name, file in (("a.db", bars), ("b.db", changed(bars, hour))):
+        kept_back = Store(tmp_path / name)
+        kept_back.lock_holdout("TEST", hour + 900, int(bars.utc[-1]))
+        results.append(study(file, Rule(), COSTS, Sizing(), None, kept_back))
+    assert results[0]["figures"]["net"]["trades"] > 100 and plain(results[0]) == plain(results[1])
 
 
 def test_later_prices_change_no_earlier_choice(store, quick, monkeypatch):
