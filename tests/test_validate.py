@@ -226,6 +226,7 @@ def test_every_number_of_a_study_by_hand(store):
     assert net["expectancy_r"] is None and result["why"]["expectancy_r"] == "Needs 30 trades, so far 5."
     assert result["why"]["monte_carlo"] == result["why"]["random"] == result["why"]["deflated"] == "Needs 30 trades, so far 5."
     assert result["monte_carlo"] is result["baselines"]["random"] is result["deflated"] is result["heatmap"] is None
+    assert result["why"]["heatmap"] == "This strategy has no settings to vary."
 
     spread = sum(balances[:5]) * 0.01 * 0.01
     assert result["costs"] == pytest.approx({"spread": spread, "slippage": 0, "commission": 0, "funding": 0, "total": spread,
@@ -285,6 +286,7 @@ def test_every_number_of_a_study_by_hand(store):
     assert [t["r"] for t in opened["trades"]] == pytest.approx([2, -1])
     assert opened["figures"]["net"]["growth"] == pytest.approx(0.0098)
     assert opened["holdout"]["state"] == "opened" and store.holdout("TEST")["run"]
+    assert opened["deflated"] is None and opened["why"]["deflated"] == "Needs 30 trades, so far 5."     # as in the study
     assert opened["verdict"]["reasons"][-1] == {
         "ok": False, "text": "Only 2 trades on the locked prices; 30 are needed to judge them."}
 
@@ -385,6 +387,9 @@ def test_a_real_edge_passes_and_the_holdout_opens_once(store, quick):
     assert opened["figures"]["net"]["trades"] >= 30 and opened["trades"][0]["signal"] >= first["holdout"]["first"]
     assert opened["holdout"] == {**first["holdout"], "state": "opened", "run": first["id"], "note": validate.OPENED}
     assert opened["deflated"]["attempts"] == 2                          # the second study was tried on the same dates by now
+    missing = [name for name, found in (*opened.items(), *opened["baselines"].items()) if found is None]
+    assert missing == ["heatmap", "monte_carlo", "random", "without_kronos"]
+    assert {opened["why"][name] for name in missing} == {validate.ELSEWHERE}
 
     with pytest.raises(ValueError, match="already been tried"):
         open_holdout(bars, Rule(), COSTS, Sizing(), None, store, 10_000.0, first)

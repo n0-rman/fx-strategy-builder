@@ -22,6 +22,8 @@ from terminal.signals import KronosSettings
 
 MAX_FILE, MAX_SETS, MAX_PROBLEMS = 20_000, 400, 20
 RISK = (0.0001, 0.1, "It is the share of the account lost at the stop. For 1% write 0.01.")
+COSTS = {"pip": (0.0001, 10), "spread": (0, 1000), "slippage": (0, 100), "commission": (0, 1000), "lot": (1, 10**7),
+         "funding_long": (-50, 50), "funding_short": (-50, 50)}         # lowest and highest, in the units of engine.Costs
 JUMPS = (.0003, .001, .003, .01, .05) * 2               # first moves after a change in the lookahead check, one per cut
 RULES = {"entry_long": "long", "entry_short": "short", "exit_long": "exit_long", "exit_short": "exit_short"}  # key: Signals field
 ENTRIES, DISTANCES = ("entry_long", "entry_short"), ("stop", "target")
@@ -557,17 +559,15 @@ def load_folder(path):
 
 def load_instruments(path):
     """{name: Costs}. Every cost has to be there, because one that was forgotten would silently be zero."""
-    limits = {"pip": ("pip", 0.0001, 10), "spread_pips": ("spread", 0, 1000), "slippage_pips": ("slippage", 0, 100),
-              "commission_per_lot": ("commission", 0, 1000), "lot": ("lot", 1, 10**7),
-              "funding_long_percent": ("funding_long", -50, 50), "funding_short_percent": ("funding_short", -50, 50)}
+    names = {"pip": "pip", "spread_pips": "spread", "slippage_pips": "slippage", "commission_per_lot": "commission", "lot": "lot",
+             "funding_long_percent": "funding_long", "funding_short_percent": "funding_short"}
     page, out = Page(Path(path).name), {}
     for name, node in page.section("", page.read(contents(Path(path)))).items():
-        before, given = len(page.problems), page.section(name, node, limits)
-        missing = [key for key in limits if key not in given]
+        before, given = len(page.problems), page.section(name, node, names)
+        missing = [key for key in names if key not in given]
         if missing and len(page.problems) == before:    # otherwise it may just be misspelled
             page.wrong(name, f"Missing here: {', '.join(missing)}.")
-        out[name.upper()] = {limits[key][0]: page.number(f"{name} {key}", value, *limits[key][1:])
-                             for key, value in given.items()}
+        out[name.upper()] = {names[key]: page.number(f"{name} {key}", value, *COSTS[names[key]]) for key, value in given.items()}
     page.finish()
     return {name: Costs(**costs) for name, costs in out.items()}
 

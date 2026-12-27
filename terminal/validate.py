@@ -23,6 +23,7 @@ RANDOM_RUNS, RANDOM_DAYS, PICKS = 1000, 200, 5000
 FUTURES, RUIN, RUIN_TRADES = 5000, 0.30, 500
 LEVELS = 50, 75, 90, 95, 99                             # percentiles of the drawdown
 OPENED = "Tried once, with the settings chosen before them. They cannot be used for a test again."
+ELSEWHERE = "Not worked out for the last test. The run that it belongs to has it."
 
 
 class Stretch(NamedTuple):
@@ -91,6 +92,8 @@ def study(bars, strategy, costs, sizing, kronos, store, equity=10_000.0, progres
     }
     if strategy.uses_kronos and not result["baselines"]["without_kronos"]:
         why["without_kronos"] = "The Kronos conditions of this strategy cannot be taken out."
+    if not result["heatmap"]:
+        why["heatmap"] = "This strategy has no settings to vary."
     result["verdict"] = verdict(result, basis == "unseen" and lost_money(net, stretches, table))
     old = simulate(seen, signals(strategy.defaults), costs, sizing, start=first, end=clean).trades if clean > first + 1 else []
     result["warnings"] = warnings(result, sizing, len(old))
@@ -128,6 +131,9 @@ def open_holdout(bars, strategy, costs, sizing, kronos, store, equity, study, pr
         "holdout": holdout(bars, held, lock), "breakdowns": research.breakdowns(result["trades"]),
         "features": research.features(known, result["trades"], oracle),
     }
+    result["why"] |= dict.fromkeys(("heatmap", "monte_carlo", "random", "without_kronos"), ELSEWHERE)
+    if not result["deflated"]:
+        result["why"]["deflated"] = study["why"].get("deflated", ELSEWHERE)
     if not lock["run"]:                                 # the first look; every later one is marked as seen before
         result["holdout"] |= {"state": "opened", "run": study["id"], "note": OPENED}
     result["verdict"] = verdict({**study, "deflated": result["deflated"]}, study["verdict"]["word"] == "Lost money", result)
@@ -183,17 +189,21 @@ def up_to(end, bars, kronos):
     return bars, kronos and type(kronos)(bars, kronos.settings, kronos.cache, kronos.model, kronos.lock, kronos.on_progress)
 
 
-def ask(bars, strategy, kronos, grid, progress):
-    """Every forecast that any of the settings needs, at once, so that the wait has a true total. Later calls find them ready."""
-    if not strategy.uses_kronos:
-        return
-    wanted = {}
+def wanted(bars, strategy, grid, progress=lambda *_: None):
+    """{h: bool array}: the bars where any of the settings asks Kronos."""
+    found = {}
     for i, params in enumerate(grid):
         progress("Finding the bars to ask Kronos about", i, len(grid))
         for h, where in strategy.wanted(bars, params).items():
-            wanted[h] = wanted.get(h, False) | where
-    for h, where in wanted.items():
-        kronos.ret(h, where)
+            found[h] = found.get(h, False) | where
+    return found
+
+
+def ask(bars, strategy, kronos, grid, progress):
+    """Every forecast that any of the settings needs, at once, so that the wait has a true total. Later calls find them ready."""
+    if strategy.uses_kronos:
+        for h, where in wanted(bars, strategy, grid, progress).items():
+            kronos.ret(h, where)
 
 
 def plan(bars, strategy, kronos, costs, sizing):
