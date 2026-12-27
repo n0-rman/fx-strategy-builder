@@ -67,7 +67,7 @@ async function store() {
     return;
   }
   $('#stored-as').innerHTML = html`<p class="small mut">Checking the data ...</p>`;
-  const asked = {name: S.file, symbol: $('#symbol').value, clock, spread_unit: $('#spread_unit').value || null, columns: draft.columns};
+  const asked = {name: S.file, written: S.saved, symbol: $('#symbol').value, clock, spread_unit: $('#spread_unit').value || null, columns: draft.columns};
   sending = api('datasets', asked, stop.signal).then(keep, e => {
     if (e.name === 'AbortError') return;
     if (e.choices) ask(e);

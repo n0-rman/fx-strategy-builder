@@ -27,7 +27,7 @@ class KronosSettings:
     def __post_init__(self):
         for name, kind, low, high, hint in (
                 ("history", Integral, 40, CONTEXT - 1, "100 bars is a good start."),
-                ("samples", Integral, 10, 100, "20 is quick, 100 is steadier but about three times slower."),
+                ("samples", Integral, 10, 100, "20 is quick, 100 is steadier but takes twice as long."),
                 ("seed", Integral, 0, 2**63 - 1, "Any number will do; another one shows how much is luck."),
                 ("temperature", Real, 0.1, 2, "1 is normal."),
                 ("top_p", Real, 0.1, 1, "0.9 is normal.")):
@@ -43,6 +43,10 @@ class KronosSettings:
         if self.history + h > CONTEXT:
             raise ValueError(f"Kronos reads at most {CONTEXT} bars, history and forecast together. With {self.history} bars of "
                              f"history it can look {CONTEXT - self.history} ahead, not {h}. Look less far or use less history.")
+
+    def seconds(self, h):
+        """About how long one forecast `h` bars ahead takes, measured on an M5. Only for the estimate a person sees."""
+        return 0.02 + h * (0.0022 + 0.000094 * self.samples + 0.000007 * self.history)
 
 
 @lru_cache

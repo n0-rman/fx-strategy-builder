@@ -1,0 +1,322 @@
+"""Everything under /api/ except the live forecast: price files, strategies, the job in the background and the research log.
+
+Knows nothing about web servers: server.py hands over method, path, and query or body, and sends the reply."""
+import hashlib, math, platform, re, secrets, threading, time, traceback
+from dataclasses import asdict, replace
+from functools import partial
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import torch
+
+from terminal import research, validate
+from terminal.data import future_times, load, resample
+from terminal.engine import Costs, Sizing
+from terminal.signals import Kronos, KronosSettings, fingerprint
+from terminal.store import Store, about
+from terminal.strategy import check_lookahead, load_folder, load_instruments, load_yaml
+
+ROOT = Path(__file__).resolve().parent.parent
+LIMITS = {"pip": (1e-6, 10), "spread": (0, 1000), "slippage": (0, 100), "commission": (0, 1000), "lot": (1, 1e7),
+          "funding_long": (-50, 50), "funding_short": (-50, 50), "spread_factor": (0, 10), "risk": (0.0001, 0.1),
+          "vol_target": (0.01, 1), "max_leverage": (1, 500), "equity": (100, 1e9), "written": (0, 1e11)}
+CHOICES = {"kind": ("risk", "volatility"), "file_spread": (True, False)}
+SHOWN = "name", "text", "params", "defaults", "uses_kronos"
+
+
+class Refused(ValueError):
+    """A request that cannot be served, with the HTTP status that says why."""
+
+    def __init__(self, message, status=400, field=None):
+        super().__init__(message)
+        self.status, self.field = status, field
+
+
+class Cancelled(Exception):
+    pass
+
+
+class Job:
+    """The run in the background as the page sees it."""
+
+    def __init__(self, kind):
+        self.id, self.kind, self.state, self.stop = secrets.token_hex(6), kind, "running", threading.Event()
+        self.stage, self.done, self.total, self.began = "Starting", 0, 0, time.monotonic()
+        self.error = self.problems = self.run = None
+
+    def progress(self, stage, done, total):
+        if self.stop.is_set():
+            raise Cancelled
+        if stage != self.stage:
+            self.stage, self.began = stage, time.monotonic()
+        self.done, self.total = done, total
+
+    def view(self):
+        spent = time.monotonic() - self.began
+        left = spent / self.done * (self.total - self.done) if self.state == "running" and self.done and spent > 1 else None
+        shown = {k: getattr(self, k) for k in ("id", "kind", "state", "stage", "done", "total", "error", "problems", "run")}
+        return {**shown, "seconds_left": left}
+
+
+def clean(value):
+    """The same value as plain JSON: numpy becomes Python, NaN and infinity become null."""
+    if isinstance(value, dict):
+        return {str(k): clean(v) for k, v in value.items()}
+    if isinstance(value, np.ndarray | np.generic):
+        value = value.tolist()
+    if isinstance(value, list | tuple):
+        return [clean(v) for v in value]
+    return None if isinstance(value, float) and not math.isfinite(value) else value
+
+
+def code_version():
+    """Another one whenever a file that can influence a result is another one."""
+    digest = hashlib.sha256()
+    for file in (ROOT / "fast_kronos.py", *sorted((ROOT / "terminal").glob("*.py"))):
+        digest.update(file.read_bytes())
+    return digest.hexdigest()[:12]
+
+
+def section(body, name):
+    """The part of a request with this name, {} if it was left out."""
+    part = body.get(name) or {}
+    if not isinstance(part, dict):
+        raise Refused(f"{name!r} must hold names and values.", field=name)
+    return part
+
+
+def number(name, value):
+    low, high = LIMITS[name]
+    if isinstance(value, bool) or not isinstance(value, int | float) or not low <= value <= high:
+        raise Refused(f"{name.replace('_', ' ').capitalize()} must be a number from {low:,g} to {high:,g}.", field=name)
+    return float(value)
+
+
+def settings(default, given):
+    """`default` (Costs, Sizing or KronosSettings) with the values of a request; what it leaves out stays as it is."""
+    for name, value in given.items():
+        if name not in asdict(default):
+            raise Refused(f"There is no setting {name!r} here.")
+        if value not in CHOICES.get(name, (value,)):
+            raise Refused(f"{name!r} must be one of {', '.join(map(str, CHOICES[name]))}.", field=name)
+    return replace(default, **{name: number(name, value) if name in LIMITS else value for name, value in given.items()})
+
+
+def at_step(bars, step):
+    """The bars at the timeframe of a strategy; None takes them as they are."""
+    return bars if step in (None, bars.step) else resample(bars, step)
+
+
+class Api:
+    def __init__(self, model, lock, root=ROOT):
+        """`model` is (model, tokenizer) and `lock` the one the live forecaster holds while it uses them."""
+        self.model, self.lock, self.root, self.code = model, lock, Path(root), code_version()
+        self.store = Store(self.root / "runs" / "terminal.db")
+        self.job, self.guard = None, threading.Lock()
+        self.routes = [
+            ("GET", "/api/setup", self.setup), ("POST", "/api/datasets", self.add_dataset),
+            ("GET", r"/api/datasets/(\w+)/bars", self.bars), ("POST", "/api/check", self.check),
+            ("POST", "/api/jobs", self.start), ("GET", r"/api/jobs/(\w+)", self.watch),
+            ("POST", r"/api/jobs/(\w+)/cancel", self.cancel), ("GET", "/api/runs", self.runs),
+            ("GET", r"/api/runs/(\w+)", self.run), ("GET", r"/api/runs/(\w+)/forecast/(\d+)", self.replay),
+            ("POST", "/api/compare", self.compare),
+        ]
+
+    def handle(self, method, path, given):
+        """(status, reply) for one request. `given` is the JSON body of a POST or the query of a GET."""
+        for verb, pattern, action in self.routes:
+            if verb == method and (match := re.fullmatch(pattern, path)):
+                try:
+                    return 200, clean(action(given, *match.groups()))
+                except ValueError as e:
+                    more = {k: getattr(e, k) for k in ("field", "choices", "problems", "quality") if getattr(e, k, None)}
+                    return getattr(e, "status", 400), clean({"error": str(e), **more})
+        return 404, {"error": "There is nothing at this address."}
+
+    # ---- price files and strategies
+
+    def setup(self, _):
+        strategies = [{"file": e["file"], "error": e["error"]} if "error" in e else
+                      {"file": e["file"], **{k: getattr(e["strategy"], k) for k in SHOWN}} for e in self.folder()]
+        return {"strategies": strategies, "instruments": {name: asdict(costs) for name, costs in self.instruments().items()},
+                "datasets": self.store.datasets(), "job": self.job.id if self.job and self.job.state == "running" else None}
+
+    def folder(self):
+        return load_folder(self.root / "strategies")
+
+    def instruments(self):
+        return load_instruments(self.root / "instruments.yaml")
+
+    def add_dataset(self, body):
+        """Stores a price file. `written` is when it was saved, in seconds: a bar that was still forming then is left out."""
+        written = None if body.get("written") is None else number("written", body["written"])
+        dataset = load(section(body, "columns"), str(body.get("name") or "")[:200], str(body.get("symbol") or "")[:20],
+                       body.get("clock"), body.get("spread_unit"), written)
+        self.store.save_dataset(dataset)
+        return about(dataset)
+
+    def dataset(self, key):
+        dataset = self.store.dataset(str(key or ""))
+        if dataset is None:
+            raise Refused("This price file is not stored any more. Load it again." if key else "Load a price file.", 404, "data")
+        return dataset
+
+    def bars(self, query, key):
+        dataset, step = self.dataset(key), query.get("step", "")
+        if step and not step.isdecimal():
+            raise Refused("`step` is a number of seconds, for example 1800.")
+        bars = at_step(dataset.bars, int(step) if step else None)
+        return {name: getattr(bars, name) for name in ("time", "open", "high", "low", "close", "volume")}
+
+    def strategy(self, asked):
+        """A fresh strategy from {file} or {text}. Python only ever comes from the strategies folder, never from a request."""
+        file, text = asked.get("file"), asked.get("text")
+        if text and not str(file).endswith(".py"):
+            return load_yaml(str(text), file or "Your strategy")
+        for entry in self.folder():
+            if entry["file"] == file:
+                if "error" in entry:
+                    raise Refused(entry["error"], field="strategy")
+                return entry["strategy"]
+        raise Refused("Choose a strategy, or write one.", field="strategy")
+
+    def check(self, body):
+        """Can this strategy be used, and how many forecasts would its first run take on this price file?"""
+        strategy, wanted = self.strategy(section(body, "strategy")), {}
+        if body.get("dataset") and strategy.uses_kronos:
+            bars = at_step(self.dataset(body["dataset"]).bars, strategy.timeframe)
+            for params in strategy.grid():
+                for h, where in strategy.wanted(bars, params).items():
+                    wanted[h] = wanted.get(h, False) | where
+        return {**{k: getattr(strategy, k) for k in SHOWN if k != "text"}, "horizons": strategy.horizons(),
+                "forecasts": sum(int(where.sum()) for where in wanted.values()),
+                "seconds": sum(where.sum() * strategy.kronos.seconds(h) for h, where in wanted.items())}
+
+    # ---- the job in the background
+
+    def start(self, body):
+        kinds = {"study": self.plan_study, "holdout": self.plan_holdout}
+        plan = kinds.get(str(body.get("kind")))
+        if not plan:
+            raise Refused(f"`kind` must be one of {', '.join(kinds)}.")
+        with self.guard:
+            if self.job and self.job.state == "running":
+                raise Refused("A run is still going. Wait for it to finish or cancel it.", 409)
+            work = plan(body)                           # whatever can be refused is refused before the page moves on
+            job = self.job = Job(body["kind"])
+        threading.Thread(target=self.work, args=(job, work), daemon=True).start()
+        return {"id": job.id}
+
+    def work(self, job, work):
+        """Does the work and says how it ended. Whatever happens, a run that is over must not stay "running"."""
+        try:
+            job.run, state = work(job.progress), "done"
+        except Cancelled:
+            state = "cancelled"
+        except ValueError as e:
+            job.error, job.problems, state = str(e), getattr(e, "problems", None), "failed"
+        except BaseException as e:
+            traceback.print_exc()
+            job.error, state = f"The run stopped because of an error in the program: {type(e).__name__}: {e}", "failed"
+        job.state = state
+
+    def watch(self, _, key):
+        if not self.job or self.job.id != key:
+            raise Refused("This run is not known any more. Look in the list of runs.", 404)
+        return self.job.view()
+
+    def cancel(self, _, key):
+        self.watch(_, key)
+        self.job.stop.set()
+        return self.job.view()
+
+    def plan_study(self, body):
+        dataset, asked, instruments = self.dataset(body.get("dataset")), section(body, "strategy"), self.instruments()
+        strategy = self.strategy(asked)
+        if dataset.symbol not in instruments:
+            raise Refused(f"{dataset.symbol} is not in instruments.yaml. Add it there with its costs.", field="symbol")
+        costs = settings(instruments[dataset.symbol], section(body, "costs"))
+        costs.check(float(np.median(dataset.bars.close)))
+        sizing = settings(Sizing(risk=strategy.risk), section(body, "sizing"))
+        kronos = settings(strategy.kronos, section(body, "kronos"))
+        for h in strategy.horizons():
+            kronos.check(h)
+        spec = {"dataset": dataset.id, "step": strategy.timeframe or dataset.bars.step,
+                "strategy": {"file": asked.get("file"), "name": strategy.name, "text": strategy.text},
+                "costs": asdict(costs), "sizing": asdict(sizing), "kronos": asdict(kronos) if strategy.uses_kronos else None,
+                "equity": number("equity", body.get("equity", 10_000)), "seed": 0, **self.versions(strategy.uses_kronos)}
+        return partial(self.study, spec)
+
+    def versions(self, uses_kronos):
+        """What a result depends on besides its inputs."""
+        return {"code": self.code, "model": fingerprint(self.model) if uses_kronos else None,
+                "versions": {"python": platform.python_version(), "numpy": np.__version__, "pandas": pd.__version__,
+                             "torch": torch.__version__}}
+
+    def tools(self, spec, progress):
+        """What a run needs, made again from its spec alone, so that a repeat cannot differ from the original."""
+        strategy = self.strategy(spec["strategy"])
+        if strategy.text != spec["strategy"]["text"]:
+            raise Refused(f"{strategy.file} has changed since this run. Start a new run with the new version.", 409)
+        bars = at_step(self.dataset(spec["dataset"]).bars, spec["step"])
+        kronos = spec["kronos"] and Kronos(bars, KronosSettings(**spec["kronos"]), self.store, self.model, self.lock,
+                                           partial(progress, "Asking Kronos"))
+        return bars, strategy, Costs(**spec["costs"]), Sizing(**spec["sizing"]), kronos, self.store, spec["equity"]
+
+    def study(self, spec, progress):
+        tools = self.tools(spec, progress)
+        bars, strategy, _, _, kronos, *_ = tools
+        if strategy.path:
+            progress("Checking that the strategy cannot see the future", 0, 1)
+            check_lookahead(strategy, bars, strategy.defaults, kronos)
+        return self.keep("study", spec, validate.study(*tools, progress, spec["seed"]))
+
+    def plan_holdout(self, body):
+        run = self.run(None, str(body.get("run")))
+        if run["kind"] != "study":
+            raise Refused("Only a backtest can be tried on the locked prices.")
+        return partial(self.holdout, run)
+
+    def holdout(self, run, progress):
+        result = validate.open_holdout(*self.tools(run["spec"], progress), run, progress)
+        spec = {**run["spec"], **self.versions(bool(run["spec"]["kronos"])), "study": run["id"]}
+        return self.keep("holdout", spec, result)
+
+    def keep(self, kind, spec, result):
+        """Puts a finished run into the research log and returns its id."""
+        net, daily, dataset = result["figures"]["net"], result.pop("daily", None), self.dataset(spec["dataset"])
+        summary = {"name": spec["strategy"]["name"], "symbol": dataset.symbol, "step": spec["step"],
+                   "verdict": result["verdict"]["word"], "basis": result["basis"],
+                   **{k: net[k] for k in ("trades", "expectancy_r", "growth", "max_drawdown")}}
+        return self.store.save_run(kind, spec, clean(summary), clean({**result, "data": about(dataset)}), daily)
+
+    # ---- the research log
+
+    def runs(self, _):
+        return [{**{k: r[k] for k in ("id", "created", "kind")}, **r["summary"]} for r in self.store.runs()]
+
+    def run(self, _, key):
+        run = self.store.run(key)
+        if run is None:
+            raise Refused("There is no such run.", 404)
+        return {**run["result"], **{k: run[k] for k in ("id", "created", "kind", "spec")}}
+
+    def replay(self, _, key, n):
+        """What Kronos said when it decided trade `n`, read back from the store and never worked out again."""
+        run = self.run(None, key)
+        trade = next((t for t in run["trades"] if t["n"] == int(n)), None)
+        closes = self.store.get(trade["forecast"]) if trade and trade["forecast"] else None
+        if closes is None:
+            raise Refused("There is no stored forecast for this trade.", 404)
+        bars = at_step(self.dataset(run["spec"]["dataset"]).bars, run["spec"]["step"])
+        past = bars.time[:np.searchsorted(bars.time, trade["signal"], side="right")]
+        low, mid, high = np.percentile(closes, [10, 50, 90], axis=0)
+        return {"signal": trade["signal"], "times": future_times(past.tolist(), closes.shape[1], bars.step),
+                "low": low, "mid": mid, "high": high, "paths": closes}
+
+    def compare(self, body):
+        keys = body.get("runs")
+        if not isinstance(keys, list) or not 2 <= len(set(map(str, keys))) == len(keys) <= 6:
+            raise Refused("Choose two to six different runs.")
+        return {"runs": keys, **research.compare([self.run(None, str(key)) for key in keys])}

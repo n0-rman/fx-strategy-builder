@@ -246,7 +246,7 @@ async function load(f){
   const rows=parseCSV(await f.text());
   const head=rows.length&&!rows[0].some(c=>/\d/.test(c));
   S.names=head?rows.shift():(rows[0]||[]).map((_,i)=>String(i+1));
-  S.rows=rows;S.file=f.name;
+  S.rows=rows;S.file=f.name;S.saved=f.lastModified/1000;
   if(rows.length<2){$('#map').hidden=true;draft.file=null;return tell('That file has no data rows.',1)}
   S.sel=guess(rows,head);
   $('#spread_unit').value=S.sel.spread!==undefined&&rows.every(r=>/^\d*$/.test(r[S.sel.spread]||''))?'points':'';   /* whole numbers: MetaTrader and the provider count in points */

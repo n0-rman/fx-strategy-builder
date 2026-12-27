@@ -62,10 +62,11 @@ Frozen dataclass of equal-length numpy arrays, oldest first.
 
 ### Dataset (`data.py`)
 
-    load(columns, name, symbol, clock=None, spread_unit=None) -> Dataset(id, name, symbol, clock, bars, quality)
+    load(columns, name, symbol, clock=None, spread_unit=None, written=None) -> Dataset(id, name, symbol, clock, bars, quality)
 
 `columns` holds equal-length lists `time, open, high, low, close, volume` and optionally `spread`; `time` is in seconds as printed in the file.
 `clock` is None (detect), `UTC`, `UTC+1`, a zone such as `Europe/Berlin`, or `New York +7h`. `spread_unit` is `points`, `pips` or `price`.
+`written` is when the file was saved, in true UTC seconds, None for now: a bar that was not over by then is left out.
 `quality` is a list of `{check, severity, count, message, examples}`; severity is `reject`, `warn` or `note`, examples are bar times.
 `id` is the start of the SHA-256 of symbol, step and the cleaned arrays. A file that cannot be used, or a clock that is not clear, raises
 `DataError(ValueError)` with `field`, `choices` and `quality`, so the page can ask exactly one question.
@@ -86,7 +87,7 @@ Frozen dataclass of equal-length numpy arrays, oldest first.
 ### Kronos (`signals.py`)
 
     Kronos(bars, settings, cache, model, lock, on_progress=None)
-    KronosSettings(history=100, samples=20, seed=0, temperature=1.0, top_p=0.9);  settings.check(h)
+    KronosSettings(history=100, samples=20, seed=0, temperature=1.0, top_p=0.9);  settings.check(h), seconds(h)
     kronos.ret(h, where), prob_up(h, where), width(h, where)    one number per bar, NaN where `where` is false
     kronos.paths(i, h) -> (samples, h);  kronos.key(i, h);  kronos.hits, kronos.misses
     fingerprint(model)
@@ -150,7 +151,7 @@ side. Funding is what you pay in percent per year, negative if you earn. `kind` 
     metrics.daily(bars, start, equity) -> (days, values)           account at the end of each trading day, Monday to Friday
     metrics.deflated_sharpe(returns, others) -> dict
 
-    validate.study(bars, strategy, costs, sizing, kronos, store, equity, progress) -> dict      the run result below
+    validate.study(bars, strategy, costs, sizing, kronos, store, equity, progress, seed) -> dict      the run result below
     validate.open_holdout(bars, strategy, costs, sizing, kronos, store, equity, study, progress) -> dict
     progress(stage, done, total)                                   may raise Cancelled
 
@@ -197,20 +198,20 @@ What `GET /api/runs/ID` returns. Times are seconds on the chart's clock, days ar
 
 ### HTTP
 
-Every reply is JSON; an error is `{"error", "field"?, "choices"?, "problems"?}` with status 400, 404, 409 or 500.
+Every reply is JSON; an error is `{"error", "field"?, "choices"?, "problems"?, "quality"?}` with status 400, 404, 409, 415 or 500.
 
 | route | body or reply |
 |---|---|
 | POST /api/forecast | unchanged |
 | GET /api/setup | `{strategies: [{file, name, text, error?, params, defaults, uses_kronos}], instruments: {name: costs}, datasets: [...], job}` |
-| POST /api/datasets | `{name, symbol, clock?, spread_unit?, columns}` -> dataset without its bars |
+| POST /api/datasets | `{name, symbol, clock?, spread_unit?, written?, columns}` -> dataset without its bars |
 | GET /api/datasets/ID/bars?step=S | `{time, open, high, low, close, volume}` |
-| POST /api/check | `{strategy: text, dataset?}` -> `{ok, problems, name, params, defaults, uses_kronos, horizons}` |
+| POST /api/check | `{strategy: {file} or {text}, dataset?}` -> `{name, params, defaults, uses_kronos, horizons, forecasts, seconds}` |
 | POST /api/jobs | `{kind, dataset, strategy: {file} or {text}, costs, sizing, kronos, equity}`, or `{kind: "holdout", run}` -> `{id}`; 409 while one runs |
 | GET /api/jobs/ID | `{id, kind, state: "running" / "done" / "failed" / "cancelled", stage, done, total, seconds_left, error, problems, run}` |
-| POST /api/jobs/ID/cancel | |
+| POST /api/jobs/ID/cancel | the same; the job stops at its next step |
 | GET /api/runs | `[{id, created, kind, name, symbol, step, verdict, trades, expectancy_r, growth, max_drawdown}]` |
 | GET /api/runs/ID | the run result |
 | GET /api/runs/ID/forecast/N | `{signal, times, low, mid, high, paths}`: what Kronos said at the signal of trade N, from the store |
-| POST /api/compare | `{runs: [id]}` -> curves on shared days and the correlation of daily returns |
+| POST /api/compare | `{runs: [id]}` -> `{runs, day, curves, correlation}`: accounts on shared days, correlation of daily returns |
 | GET /api/paper, POST /api/paper | sessions; `{action: "start" / "bars" / "stop" / "kill" / "resume", ...}` |

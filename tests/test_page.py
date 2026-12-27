@@ -1,15 +1,17 @@
 """The page in a real browser, on the real server with invented prices and a stand-in for the model.
 
 Both tools share one chart. It stays as the person left it while everything around it changes."""
-import threading
+import shutil, threading
 from datetime import datetime, timezone
 from functools import partial
-from http.server import ThreadingHTTPServer
 
 import numpy as np
 import pytest
+import torch
 
 import server
+from terminal import signals
+from terminal.api import Api
 from tests.browser import CHROME, Chrome
 
 pytestmark = [pytest.mark.browser, pytest.mark.skipif(not CHROME, reason="needs Google Chrome")]
@@ -64,19 +66,26 @@ def prices(tmp_path_factory):
     return path
 
 
-def random_walks(model, tokenizer, history, x_ts, y_ts, samples, max_context):
-    paths = np.zeros((samples, len(y_ts), 6))
-    paths[:, :, 3] = history["close"].iloc[-1] * (1 + np.random.default_rng(1).normal(0, 4e-4, paths.shape[:2]).cumsum(axis=1))
+def random_walks(model, tokenizer, history, x_ts, y_ts, samples, max_context, **settings):
+    """In the place of Kronos: other paths for other prices, and always the same for the same ones."""
+    last, paths = history["close"].iloc[-1], np.zeros((samples, len(y_ts), 6))
+    paths[:, :, 3] = last * (1 + np.random.default_rng(int(last * 1e5)).normal(0, 4e-4, paths.shape[:2]).cumsum(axis=1))
     return paths
 
 
 @pytest.fixture(scope="module")
-def site():
+def site(tmp_path_factory):
+    """The real server with the example strategies and a research log of its own."""
+    root = tmp_path_factory.mktemp("project")
+    shutil.copytree(server.ROOT / "strategies", root / "strategies")
+    shutil.copy(server.ROOT / "instruments.yaml", root)
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(server, "kronos", (None, None))
+        patch.setattr(server, "kronos", (torch.nn.Linear(2, 1), torch.nn.Linear(1, 1)))
+        patch.setattr(server, "api", Api(server.kronos, server.LOCK, root))
         patch.setattr(server, "predict_paths", random_walks)
+        patch.setattr(signals, "predict_paths", random_walks)
         patch.setattr(server.Handler, "log_message", lambda *args: None)
-        httpd = ThreadingHTTPServer(("127.0.0.1", 0), partial(server.Handler, directory=str(server.ROOT)))
+        httpd = server.Server(0)
         threading.Thread(target=httpd.serve_forever, daemon=True).start()
         yield f"http://127.0.0.1:{httpd.server_port}/forecast.html"
         httpd.shutdown()
@@ -100,7 +109,7 @@ def visitor(chrome, site):
     chrome.js("sessionStorage.clear()")
     chrome.open("about:blank")
     yield chrome
-    assert [error for error in chrome.errors() if "/api/" not in error] == []
+    assert chrome.errors() == []
 
 
 @pytest.fixture
@@ -125,9 +134,32 @@ def settled(page):
 
 
 def run(page):
+    """Presses Run and waits for the result of the tool in front."""
+    page.js("$('#status').textContent = ''")
     page.click("#run")
-    page.until("view === 'workspace' && $('#status').textContent === 'Forecast ready.'")
+    page.until("view === 'workspace' && /Forecast ready|Backtest finished/.test($('#status').textContent)")
     settled(page)
+
+
+def backtest(page, strategy="ema_cross_kronos_both"):
+    """Runs a strategy on the loaded prices and returns its result as the server keeps it."""
+    page.js("go('backtester/inputs')")
+    page.until("$('#stored-as').textContent.includes('EURUSD M30')")
+    choose(page, strategy)
+    run(page)
+    assert page.js("$('#title').textContent") == f"EURUSD M30, {strategy}"
+    return server.api.run(None, server.api.runs(None)[0]["id"])
+
+
+def choose(page, strategy):
+    page.js(f"$('#strategy').value = '{strategy}.yaml'; $('#strategy').onchange()")
+
+
+def pick(page, n):
+    """Clicks the trade in row `n` of the list and waits for what Kronos said about it."""
+    page.js(f"$$('#trades tbody tr')[{n}].click()")
+    page.until("$('#trade').textContent.includes('Kronos expected')")
+    return where(page)
 
 
 def tab(page, name):
@@ -152,7 +184,9 @@ def scroll(page, bars):
     settled(page)
 
 
-def test_new_forecasts_and_the_other_tool_do_not_move_the_chart(page):
+def test_nothing_but_the_person_moves_the_chart(page):
+    """Three forecasts, a backtest, four changes of the tool, the inputs and back, five trades. The canvas stays the same one and
+    its candles are set a single time."""
     first = where(page)
     assert (first["charts"], first["set"], first["same"]) == (1, 1, True)
     for days in (2, 3, 1):
@@ -161,15 +195,63 @@ def test_new_forecasts_and_the_other_tool_do_not_move_the_chart(page):
         assert {**where(page), "y": 0} == {**first, "y": 0}              # a wider forecast may need more height, nothing else
     assert where(page) == first
 
+    trades = backtest(page)["trades"]
+    assert where(page) == first                                          # to the pixel: only what lies over the candles is new
+    for name in ("forecaster", "backtester") * 2:
+        tab(page, name)
+        assert where(page) == first
     page.click("#edit"); settled(page)
+    assert page.js("seen.canvas.width") > 0                              # hidden, not emptied: it is there again at once
     page.click("#back")
     assert where(page) == first
-    for _ in range(2):
-        tab(page, "backtester")
-        page.js("go('backtester/workspace')")
-        assert where(page) == first                                      # to the pixel: the forecast is gone, its room is not
-        tab(page, "forecaster")
-        assert where(page) == first
+
+    page.click("#t-trades")
+    fixed = "charts", "set", "same", "box"
+    for n in (len(trades) - 1, 0, len(trades) // 2, 1, len(trades) - 2):  # the picture goes to each trade, the candles stay
+        now, t = pick(page, n), trades[n]
+        assert [now[k] for k in fixed] == [first[k] for k in fixed]
+        begin, end = page.js(f"[{t['signal']}, {t['exit_time']}].map(t => seen.bars.findLastIndex(b => b.time <= t))")
+        assert now["from"] <= begin < end <= now["to"]
+    page.click("#edit"); settled(page)
+    page.click("#back")
+    for name in ("forecaster", "backtester") * 2:
+        tab(page, name)
+    assert where(page) == now
+
+
+def test_changed_inputs_leave_the_chart_alone(page):
+    first = where(page)
+    page.click("#edit")
+    page.js("$('#days').value = '5'")
+    tab(page, "backtester")
+    page.js("$('#spread').value = '1.4'; $('#spread').oninput()")
+    choose(page, "ema_cross_kronos")
+    tab(page, "forecaster")
+    page.click("#back")
+    assert where(page) == first
+    assert page.js("!$('#old-forecast').hidden")                         # the page says that the forecast belongs to other inputs
+
+
+def test_an_older_run_on_the_same_prices_changes_only_what_is_marked(page):
+    first = where(page)
+    backtest(page)
+    backtest(page, "ema_cross_kronos")
+    page.click("#t-runs")
+    page.js("$$('#log [data-open]')[1].click()")
+    page.until("$('#title').textContent === 'EURUSD M30, ema_cross_kronos_both'")
+    assert where(page) == first
+
+
+def test_after_a_reload_the_run_and_its_prices_are_there_again(page, prices):
+    backtest(page)
+    page.js("location.reload()")
+    page.until("window.seen?.set && $('#title')?.textContent === 'EURUSD M30, ema_cross_kronos_both'")
+    first = where(page)
+    assert (first["charts"], first["set"]) == (1, 1)
+    page.click("#edit")
+    page.upload("#file", prices)                                         # the same file once more is not another one
+    backtest(page)
+    assert where(page) == first
 
 
 def test_a_place_the_person_chose_survives_the_next_forecast(page):
@@ -200,11 +282,20 @@ def test_another_timeframe_shows_the_same_dates(page):
 
 
 def test_what_lies_over_the_candles_comes_and_goes_without_them(page):
+    over = ["[data-l=mean]", "[data-l=band]", "[data-l=paths]", "[data-i=sma]", "[data-i=ema]", "[data-i=bb]"]
+    switched_twice(page, over)
+    backtest(page)
+    page.click("#t-trades")
+    pick(page, 5)
+    switched_twice(page, [*over, "[data-l=trades]"])
+
+
+def switched_twice(page, boxes):
     first = where(page)
-    for box in ("[data-l=mean]", "[data-l=band]", "[data-l=paths]", "[data-i=sma]", "[data-i=ema]", "[data-i=bb]"):
+    for box in boxes:
         for _ in range(2):
             page.click(box)
-            assert {**where(page), "y": 0} == {**first, "y": 0}
+            assert {**where(page), "y": 0} == {**first, "y": 0}, box
     assert where(page) == first
 
 

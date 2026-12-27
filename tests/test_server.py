@@ -1,7 +1,5 @@
-"""The local server answers this computer only and serves nothing but the site."""
-import http.client, threading
-from functools import partial
-from http.server import ThreadingHTTPServer
+"""The local server answers this computer only, serves nothing but the site and hands /api/ on."""
+import http.client, json, socket, threading
 
 import pytest
 
@@ -10,7 +8,7 @@ import server
 
 @pytest.fixture(scope="module")
 def port():
-    httpd = ThreadingHTTPServer(("127.0.0.1", 0), partial(server.Handler, directory=str(server.ROOT)))
+    httpd = server.Server(0)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     yield httpd.server_port
     httpd.shutdown()
@@ -54,3 +52,58 @@ def test_other_host_names_are_refused(port, host):
 def test_types_another_site_can_send_are_refused(port, kind):
     status, reply = ask(port, "POST", "/api/forecast", body=b'{"candles": []}', kind=kind)
     assert status == 415 and b"JSON" in reply
+
+
+class Told:
+    """In the place of terminal/api.py: repeats what it was asked."""
+
+    def handle(self, *asked):
+        if asked[1] == "/api/broken":
+            raise KeyError("x")
+        return 409 if asked[1] == "/api/busy" else 200, asked
+
+
+@pytest.fixture
+def told(monkeypatch):
+    monkeypatch.setattr(server, "api", Told())
+
+
+def test_what_goes_to_the_api(port, told, capsys):
+    def tell(*given, **more):
+        status, reply = ask(port, *given, **more)
+        return status, json.loads(reply)
+
+    assert tell("GET", "/api/datasets/1f/bars?step=1800&x=%20") == (
+        200, ["GET", "/api/datasets/1f/bars", {"step": "1800", "x": " "}])
+    assert tell("POST", "/api/check?x", body=b'{"a": [1]}') == (200, ["POST", "/api/check", {"a": [1]}])
+    assert tell("POST", "/api/busy", body=b"{}") == (409, ["POST", "/api/busy", {}])
+    for body in (b"[1]", b'"x"', b"1", b"null"):
+        assert tell("POST", "/api/check", body=body) == (400, {"error": "A request must be a JSON object."})
+    assert tell("POST", "/api/check", body=b"{")[0] == 400
+    assert tell("POST", "/api/check", body=b"{}", kind="text/plain")[0] == 415
+    assert tell("GET", "/api/broken") == (500, {"error": "KeyError: 'x'"}) and "Traceback" in capsys.readouterr().err
+
+
+def test_a_reply_never_holds_what_json_does_not_know(port, told):
+    """JavaScript cannot read NaN, so the whole reply would be lost."""
+    status, reply = ask(port, "POST", "/api/check", body=b'{"a": NaN}')
+    assert status == 400 and b"NaN" not in reply
+
+
+@pytest.mark.parametrize("method, path", [("HEAD", "/api/setup"), ("GET", "/api"), ("GET", "/apis"), ("POST", "/legal.html")])
+def test_other_addresses_do_not_reach_the_api(port, told, method, path):
+    assert ask(port, method, path, body=b"{}" if method == "POST" else None)[0] == 404
+
+
+def test_a_crowd_of_requests_is_answered():
+    """A page asks for all its files at once, and a run may keep Python busy at that moment."""
+    httpd = server.Server(0)
+    crowd = [socket.create_connection(("127.0.0.1", httpd.server_port), timeout=10) for _ in range(60)]
+    for one in crowd:
+        one.sendall(b"GET /legal.html HTTP/1.0\r\nHost: localhost\r\n\r\n")
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    assert [one.recv(12) for one in crowd] == [b"HTTP/1.0 200"] * 60
+    for one in crowd:
+        one.close()
+    httpd.shutdown()
+    httpd.server_close()

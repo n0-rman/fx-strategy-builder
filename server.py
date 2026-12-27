@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Local server for the portfolio and FX Forecaster: serves the pages and answers POST /api/forecast with Kronos.
+"""Local server for the portfolio and the FX tools: serves the pages, answers POST /api/forecast with Kronos, and hands
+everything else under /api/ to terminal/api.py.
 
     .venv/bin/python server.py            then open http://localhost:8000
 
@@ -18,11 +19,13 @@ import json, os, threading, traceback
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qsl
 
 import numpy as np
 import pandas as pd
 
 from fast_kronos import load_kronos, predict_paths
+from terminal.api import Api
 from terminal.data import future_times
 
 ROOT = Path(__file__).resolve().parent
@@ -38,7 +41,7 @@ LOW_Q, HIGH_Q = 10, 90
 HOSTS = {"localhost", "127.0.0.1"}
 PUBLIC = {"index.html", "forecast.html", "legal.html", "terminal.css", "js", "me.webp", "fonts", "vendor"}
 
-kronos = None                          # (model, tokenizer), loaded in main()
+kronos = api = None                    # (model, tokenizer) and the rest of /api/, both made in main()
 LOCK = threading.Lock()                # one forecast at a time
 
 
@@ -115,38 +118,67 @@ class Handler(SimpleHTTPRequestHandler):
         super().end_headers()
 
     def reply(self, code, obj):
-        data = json.dumps(obj).encode()
+        data = json.dumps(obj, allow_nan=False).encode()
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
 
-    def do_POST(self):
-        if self.path.split("?")[0] != "/api/forecast":
-            return self.send_error(404)
-        if self.headers.get_content_type() != "application/json":    # browsers ask first before another site may send this type
-            return self.reply(415, {"error": "Requests must be JSON."})
+    def answer(self, work):
+        """Sends the (status, reply) of `work`, or what went wrong in it."""
         try:
-            size = int(self.headers.get("Content-Length") or 0)
-            if size > MAX_BODY:
-                raise ValueError("That request is too large. Try a shorter history.")
-            self.reply(200, forecast(json.loads(self.rfile.read(size))))
+            self.reply(*work())
         except ValueError as e:
             self.reply(400, {"error": str(e)})
+        except ConnectionError:                         # the page was closed before its answer came
+            pass
         except Exception as e:
             traceback.print_exc()
             self.reply(500, {"error": f"{type(e).__name__}: {e}"})
 
+    def body(self):
+        size = int(self.headers.get("Content-Length") or 0)
+        if size > MAX_BODY:
+            raise ValueError("That request is too large. Try a shorter history.")
+        body = json.loads(self.rfile.read(size))
+        if not isinstance(body, dict):
+            raise ValueError("A request must be a JSON object.")
+        return body
+
+    def do_GET(self):
+        path, _, query = self.path.partition("?")
+        if not path.startswith("/api/"):
+            return super().do_GET()
+        self.answer(lambda: api.handle("GET", path, dict(parse_qsl(query))))
+
+    def do_POST(self):
+        path = self.path.partition("?")[0]
+        if not path.startswith("/api/"):
+            return self.send_error(404)
+        if self.headers.get_content_type() != "application/json":    # browsers ask first before another site may send this type
+            return self.reply(415, {"error": "Requests must be JSON."})
+        if path == "/api/forecast":
+            return self.answer(lambda: (200, forecast(self.body())))
+        self.answer(lambda: api.handle("POST", path, self.body()))
+
+
+class Server(ThreadingHTTPServer):
+    """Listens on this computer only."""
+    request_queue_size = 100           # a page asks for all its files at once, also while a run keeps Python busy
+
+    def __init__(self, port):
+        super().__init__(("127.0.0.1", port), partial(Handler, directory=str(ROOT)))
+
 
 def main():
-    global kronos
+    global kronos, api
     print(f"Loading {MODEL_ID} ...", flush=True)
     kronos = load_kronos(MODEL_ID, TOKENIZER_ID, DEVICE)
+    api = Api(kronos, LOCK)
     print(f"Model ready on {next(kronos[0].parameters()).device}.\nOpen http://localhost:{PORT}  (Ctrl+C to stop)", flush=True)
-    server = ThreadingHTTPServer(("127.0.0.1", PORT), partial(Handler, directory=str(ROOT)))
     try:
-        server.serve_forever()
+        Server(PORT).serve_forever()
     except KeyboardInterrupt:
         print("\nStopped.")
 
