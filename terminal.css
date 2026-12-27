@@ -236,7 +236,7 @@ progress::-webkit-progress-bar{background:#fff}progress::-webkit-progress-value{
 #report .data caption span{position:static;max-width:none}
 #report .data td small{display:inline;margin-left:.5em}#report .data th small{display:none}
 #report .checks li{padding:.15rem 0}
-#report .pic{height:30mm}#report .pic.low{height:12mm;margin-top:var(--s2)}
+#report .pic{height:30mm}#report .pic.low{height:12mm;margin-top:var(--s3)}
 #report .now{min-height:0;margin-bottom:var(--s2)}
 #report dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:.15rem var(--s3);margin:0;font-size:var(--t1)}
 #report dt{color:var(--mut)}#report dd{margin:0;overflow-wrap:anywhere}

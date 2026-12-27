@@ -199,7 +199,7 @@ export function list(run, rows) {
 const settings = (params, names) => params ? names.map(name => params[name]).join(', ') : NONE;
 function windows(run) {
   const w = run.windows, names = Object.keys(run.strategy.params);
-  return table(names.length ? `Settings (${names.join(', ')}) were chosen on the bars before each window` : 'The file, cut into windows', ['Window', names.length ? 'Settings' : '', 'Trades', 'Average', 'Sum'],
+  return !w.list.length ? html`<p>${w.note}</p>` : table(names.length ? `Settings (${names.join(', ')}) were chosen on the bars before each window` : 'The file, cut into windows', ['Window', names.length ? 'Settings' : '', 'Trades', 'Average', 'Sum'],
     w.list.map(x => [html`${period(...x.test)}${x.note && html`<small>${x.note}</small>`}`, names.length ? settings(x.params, names) : '', whole(x.trades), inR(x.expectancy_r), inR(x.total_r)]), {note: w.note});
 }
 function heatmap(h) {
@@ -289,7 +289,7 @@ export function report(run) {
     k && ['Kronos', `${k.history} bars of history, ${k.samples} paths, seed ${k.seed}`], ['Program', `code ${spec.code}${spec.model ? ', model ' + spec.model : ''}`]].filter(Boolean);
   const measured = () => html`${account(run)}
     <section class="halves">${figures(run, FIGURES.slice(0, half), `${count(run.trades.length, 'trade')} ${basis(run)}`)}${figures(run, FIGURES.slice(half), html`Net is after costs, gross before. ${[...new Set(Object.values(run.why))].join(' ')}`)}</section>
-    <section class="halves"><div>${table(names.length ? `Windows, with the ${names.join(', ')} chosen before each` : 'Windows', ['', names.length ? 'Settings' : '', 'Trades', 'Sum'], list.map(x => [period(...x.test), names.length ? settings(x.params, names) : '', whole(x.trades), inR(x.total_r)]), {note: more})}</div>${costs(run, 'What the costs took')}</section>`;
+    <section class="halves"><div>${!list.length ? html`<p class="small mut">${w.note}</p>` : table(names.length ? `Windows, with the ${names.join(', ')} chosen before each` : 'Windows', ['', names.length ? 'Settings' : '', 'Trades', 'Sum'], list.map(x => [period(...x.test), names.length ? settings(x.params, names) : '', whole(x.trades), inR(x.total_r)]), {note: more})}</div>${costs(run, 'What the costs took')}</section>`;
   return html`<header><h1>${title(run)}</h1><p class="small">${run.kind === 'holdout' ? 'Holdout' : 'Backtest'} of ${run.created}, run ${run.id}</p></header>
     <section class="halves"><div class="stack"><p class="word">${run.trades.length ? run.verdict.word : 'No trades'}</p><p>${run.verdict.text}</p></div>${reasons(run.verdict.reasons, run.warnings)}</section>
     ${run.trades.length ? measured() : html`<section class="halves">${funnel(run)}</section>`}

@@ -106,6 +106,10 @@ class Chrome:
         with open(path, "wb") as f:
             f.write(base64.b64decode(self.ask("Page.captureScreenshot", format="png", captureBeyondViewport=full)["data"]))
 
+    def pdf(self):
+        """What the print button gives, as the bytes of a PDF."""
+        return base64.b64decode(self.ask("Page.printToPDF", printBackground=True, preferCSSPageSize=True)["data"])
+
     def errors(self):
         """Script errors and failed requests since the last call."""
         self.ask("Runtime.evaluate", expression="1")

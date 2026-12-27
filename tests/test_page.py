@@ -1,7 +1,7 @@
 """The page in a real browser, on the real server with invented prices and a stand-in for the model.
 
 Both tools share one chart. It stays as the person left it while everything around it changes."""
-import shutil, threading, time
+import re, shutil, threading, time
 from datetime import datetime, timezone
 from functools import partial
 
@@ -403,3 +403,38 @@ def test_nothing_is_wider_than_the_screen_and_the_chart_has_one_place(page, widt
         assert boxes[0] == boxes[1]
     finally:
         page.resize(1280, 900)
+
+
+
+def test_the_printed_report_is_one_page(page, monkeypatch):
+    """A4 in a type that can still be read, even when a run has more of everything than a report shows. Afterwards the page is as
+    it was."""
+    title, keep = page.js("document.title"), server.api.store.run
+
+    def printed():
+        """(pages, size of the type in px)"""
+        sheet = page.pdf()
+        assert page.js("[document.title, $('#report').innerHTML]") == [title, ""]
+        size = page.js("document.documentElement.style.getPropertyValue('--print')")
+        return len(re.findall(rb"/Type\s*/Page\b", sheet)), float(size.removesuffix("px"))
+
+    def crowded(key):
+        run = keep(key)
+        if run["kind"] == "accuracy":
+            return run
+        result, spec, dates = run["result"], run["spec"], [run["result"]["data"][end] for end in ("first", "last")]
+        window = {"train": dates, "test": dates, "params": result["strategy"]["defaults"], "note": "", "trades": 100,
+                  "total_r": -12.3, "expectancy_r": -0.123}
+        much = {"windows": {**result["windows"], "list": [window] * 20}, "warnings": result["warnings"] * 3}
+        text = {**spec["strategy"], "text": spec["strategy"]["text"] * 3}
+        return {**run, "result": {**result, **much}, "spec": {**spec, "strategy": text}}
+
+    sheets = []
+    for strategy in ("ema_cross_kronos", "ema_cross_kronos_both"):
+        backtest(page, strategy)
+        sheets.append(printed())
+    monkeypatch.setattr(server.api.store, "run", crowded)
+    reload(page)
+    page.until("$('#title').textContent.includes('both') && $('#verdict').textContent")
+    sheets.append(printed())
+    assert [pages for pages, _ in sheets] == [1, 1, 1] and min(size for _, size in sheets) >= 7.5, sheets
