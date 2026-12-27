@@ -405,6 +405,26 @@ def test_nothing_is_wider_than_the_screen_and_the_chart_has_one_place(page, widt
         page.resize(1280, 900)
 
 
+def test_tables_beside_each_other_have_room(page):
+    """On a phone a table may be pushed sideways in its box. From a tablet on, no group of tables is so narrow that one is cut."""
+    page.until("!$('#record').hidden")
+    if page.js("$('[data-test]')"):
+        judge_kronos(page)
+    backtest(page)
+    cut = """[...$$('.sets .scroll')].filter(b => b.offsetParent && b.scrollWidth > b.clientWidth + 1)
+        .map(b => b.textContent.trim().slice(0, 30))"""
+    try:
+        for width in (768, 1024, 1200, 1280, 1440, 1799, 1920, 2560):
+            page.resize(width, 900, phone=width < 1000)
+            for name in ("Robustness", "Breakdown"):
+                page.js(f"$$('.tabs button').find(b => b.textContent === '{name}').click()"); settled(page)
+                assert page.js("$$('.sets .scroll').some(b => b.offsetParent)") and page.js(cut) == [], (width, name)
+            tab(page, "forecaster")
+            assert page.js(cut) == [], (width, "Kronos")
+            tab(page, "backtester")
+    finally:
+        page.resize(1280, 900)
+
 
 def test_the_printed_report_is_one_page(page, monkeypatch):
     """A4 in a type that can still be read, even when a run has more of everything than a report shows. Afterwards the page is as

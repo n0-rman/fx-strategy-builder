@@ -167,7 +167,7 @@ progress::-webkit-progress-bar{background:#fff}progress::-webkit-progress-value{
 .tabs button:hover{color:var(--fg)}.tabs button:focus-visible{outline-offset:-2px}
 .tabs button[aria-selected=true]{color:var(--fg);font-weight:700;border-color:var(--fg)}
 #panel:focus-visible{outline-offset:var(--s2)}
-.sets{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,22rem),1fr));gap:var(--s5) var(--s4)}
+.sets{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,32rem),1fr));gap:var(--s5) var(--s4)}      /* wide enough for every table in it */
 .sets>*{min-width:0}
 .two{display:grid;gap:var(--s3) var(--s4)}
 .filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,7.5rem),1fr));gap:var(--s2) var(--s3);font-size:var(--t2)}
