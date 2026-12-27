@@ -15,7 +15,6 @@ Optional settings (environment variables):
     PORT=8000
 """
 import json, os, threading, traceback
-from datetime import datetime, timezone
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -24,6 +23,7 @@ import numpy as np
 import pandas as pd
 
 from fast_kronos import load_kronos, predict_paths
+from terminal.data import future_times
 
 ROOT = Path(__file__).resolve().parent
 MODEL_ID = os.environ.get("FX_MODEL", "NeoQuasar/Kronos-base")
@@ -63,23 +63,6 @@ def prepare(candles, step_s):
         if last_native < df["time"].iloc[-1] + step_s - native:
             df = df.iloc[:-1]
     return df.reset_index(drop=True)
-
-
-def future_times(times, steps, step_s):
-    """Next `steps` timestamps (unix seconds). Weekday/time slots that never trade in the history (weekends) are skipped."""
-    def slot(t):
-        d = datetime.fromtimestamp(t, timezone.utc)
-        return d.weekday(), d.hour, d.minute
-    seen = {slot(t) for t in times}
-    skip_closed = times[-1] - times[0] >= 8 * 86400      # need over a week of history to know when the market is closed
-    out, t = [], int(times[-1])
-    for _ in range(steps * 20 + 7 * 86400 // step_s):    # at least a week, so a short forecast can cross a weekend
-        t += step_s
-        if not skip_closed or slot(t) in seen:
-            out.append(t)
-            if len(out) == steps:
-                return out
-    raise ValueError("Could not lay out the forecast times.")
 
 
 def forecast(body):

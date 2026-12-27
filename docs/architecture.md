@@ -29,6 +29,10 @@ One local Python server, one web page, no build step. The browser holds inputs a
 3. Same inputs, same outputs: every random draw has a seed that is stored with the run.
 4. Messages say what is wrong, where, and how to fix it. Bad input raises ValueError; the API turns it into a 400.
 5. Nothing here can place a real order.
+6. One warm-up for every parameter set of a run: no signals until the slowest indicator of the whole grid has settled.
+7. Each walk-forward window is its own simulation: it starts flat and closes what is open at its last bar, so no later price can reach a score.
+8. Kronos is skipped only where the rest of the rule already decides; a cross needs bar `i` and bar `i - 1`.
+9. A strategy that uses Kronos is judged only on trades signalled from July 2024 on, after the model's training data ends.
 
 ## Contracts
 
@@ -71,7 +75,9 @@ A strategy also has `name`, `text` (its source), `params {name: [values]}`, `def
 
 `Kronos(bars, settings, store, model)` with `ret(h, where)`, `prob_up(h, where)`, `width(h, where)`. `where` is a bool array: only those bars are
 forecast, the rest is NaN. `paths(i, h)` returns the simulated closes behind a bar, `(samples, h)`, and `key(i, h)` its cache key.
-The model reads `settings.history` bars ending at `i`; `history + h` may not exceed 512.
+The model reads `settings.history` bars ending at `i`; `history + h` may not exceed 512. The key hashes exactly what the model is given
+(prices, volume, past and future timestamps, settings) plus both weight files, device, torch and sampler version. The model and its lock are
+passed in; seeding happens inside the lock and the random state is put back. The cache is anything with `get(key)` and `put(key, closes)`.
 
 ### Costs and sizing
 
