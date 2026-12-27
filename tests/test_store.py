@@ -113,11 +113,11 @@ def test_the_first_lock_stays_and_every_look_is_remembered(store):
 
 
 def test_paper_sessions_are_replaced_not_doubled(store):
-    one = store.save_paper({"state": "running", "events": []})
-    two = store.save_paper({"state": "running"})
-    assert store.save_paper({"id": one, "state": "stopped", "events": ["kill"]}) == one
-    assert store.papers() == [{"id": two, "state": "running"}, {"id": one, "state": "stopped", "events": ["kill"]}]
-    assert store.paper(one)["events"] == ["kill"] and store.paper("none") is None
+    store.save_paper({"id": "one", "state": "running", "events": []})
+    store.save_paper({"id": "two", "state": "running"})
+    store.save_paper({"id": "one", "state": "stopped", "events": ["kill"]})
+    assert store.papers() == [{"id": "two", "state": "running"}, {"id": "one", "state": "stopped", "events": ["kill"]}]
+    assert store.paper("one")["events"] == ["kill"] and store.paper("none") is None
 
 
 def test_several_threads_and_a_second_server_at_once(store):

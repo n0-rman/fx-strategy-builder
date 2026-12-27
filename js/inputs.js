@@ -7,7 +7,7 @@ const stored = new Map();                            /* price files by their id 
 let setup = {strategies: [], instruments: {}, datasets: []};
 let data = null;                                     /* what the server says about the price file: id, symbol, step, clock, quality */
 let named = '', clock = null, sending = null, stop = new AbortController();
-let checked = Promise.resolve(true), timer = 0;
+let asks = 0;                                        /* how often a strategy was checked; only the last answer counts */
 
 /* ---------- messages next to the field they belong to ---------- */
 function fault(name, text) {
@@ -143,19 +143,19 @@ function choose() {
     : python ? html`Runs from strategies/${s.file}. Change the file, then reload this page.`
       : changed ? html`Changed here only. The file in strategies/ stays as it is. <button class="link" id="undo">Undo my changes</button>`
         : 'You can change the text. The file in strategies/ stays as it is.';
-  checked = check();
+  check();
 }
 async function check() {                             /* true when the strategy can run; says what is wrong, or how long it takes */
-  const s = chosen(), mine = ++timer;
+  const s = chosen(), mine = ++asks;
   $('#problems').innerHTML = $('#plan').textContent = '';
   if (!s) return false;
   if (s.text === undefined) { problems(new Error(s.error)); return false; }
   try {
     const reply = await api('check', {strategy: asked(s), dataset: data?.id});
-    if (mine === timer) $('#plan').textContent = reply.forecasts ? `Asks Kronos ${whole(reply.forecasts)} times: ${about(reply.seconds)} the first time, seconds after that.` : '';
+    if (mine === asks) $('#plan').textContent = reply.forecasts ? `Asks Kronos up to ${whole(reply.forecasts)} times: ${about(reply.seconds)} the first time, seconds after that.` : '';
     return true;
   } catch (e) {
-    if (mine === timer) problems(e);
+    if (mine === asks) problems(e);
     return false;
   }
 }
@@ -197,7 +197,7 @@ export async function ready() {
   await sending;
   if (!data) return ($('#stored-as button') || $('#symbol')).focus();
   const mine = data;
-  for (const name of FIELDS) if (!Number.isFinite(value(name))) return fault(name, 'Write a number, for example ' + num(setup.instruments[data.symbol]?.[name] ?? 10, 1) + '.');
+  for (const name of FIELDS) if (!Number.isFinite(value(name))) return fault(name, 'Write a number, for example ' + ($('#' + name).defaultValue || num(setup.instruments[data.symbol]?.[name] ?? 1, 1)) + '.');
   if (!await check()) return ($('#problems button') || $('#yaml:not([hidden])') || $('#strategy')).focus();
   if (mine !== data) return ready();                 /* another price file came in while the strategy was checked */
   const take = names => Object.fromEntries(names.map(name => [name, value(name)]));

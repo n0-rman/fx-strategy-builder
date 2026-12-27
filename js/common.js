@@ -10,9 +10,7 @@ export async function api(path, body, signal) {
     throw e.name === 'AbortError' ? e : Object.assign(new Error(OFFLINE), {offline: true});
   }
   const data = await reply.json().catch(() => ({}));
-  if (!reply.ok || data.ok === false) {
-    throw Object.assign(new Error(data.error || 'The server answered ' + reply.status + '.'), data, {status: reply.status});
-  }
+  if (!reply.ok) throw Object.assign(new Error(data.error || 'The server answered ' + reply.status + '.'), data, {status: reply.status});
   return data;
 }
 
@@ -40,7 +38,7 @@ export const change = (v, d = 1) => v == null ? NONE : signed(v * 100, d) + '%';
 export const fall = v => v == null ? NONE : change(-Math.abs(v));                                        /* drawdowns are losses */
 
 export const lbl = m => m < 60 ? 'M' + m : m < 1440 ? 'H' + m / 60 : 'D' + m / 1440;                       /* bar sizes, from minutes */
-export const count = (n, unit) => +n.toFixed(2) + ' ' + unit + (n === 1 ? '' : 's');
+export const count = (n, unit) => (+n.toFixed(2)).toLocaleString('en-US') + ' ' + unit + (n === 1 ? '' : 's');
 export const span = m => m < 60 ? count(m, 'minute') : m < 1440 ? count(m / 60, 'hour') : count(m / 1440, 'day');
 export const when = t => new Date(t * 1000).toISOString().slice(0, 16).replace('T', ' ');
 export const day = t => when(t).slice(0, 10);

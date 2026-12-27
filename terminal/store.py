@@ -129,11 +129,9 @@ class Store:
     # ---- paper trading, the newest session first
 
     def save_paper(self, session):
-        """Adds a session, or replaces the one with the same id. Returns the id."""
-        key = session.get("id") or secrets.token_hex(4)
+        """Adds a session, or replaces the one with the same id."""
         self._ask("INSERT INTO papers VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET session = excluded.session",
-                  key, text({**session, "id": key}))
-        return key
+                  session["id"], text(session))
 
     def paper(self, key):
         found = self._one("SELECT session FROM papers WHERE id = ?", key)
