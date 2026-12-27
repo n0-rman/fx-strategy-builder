@@ -46,7 +46,7 @@ def prepare(candles, step_s):
     try:
         df = pd.DataFrame(candles)[cols].astype(float)
     except (KeyError, ValueError, TypeError):
-        raise ValueError("Each candle needs time, open, high, low, close and volume.")
+        raise ValueError("Each candle needs time, open, high, low, close and volume.") from None
     df = df.replace([np.inf, -np.inf], np.nan).dropna().sort_values("time").drop_duplicates("time")
     df["time"] = df["time"].astype("int64")
     if len(df) < 3:
@@ -73,7 +73,7 @@ def future_times(times, steps, step_s):
     seen = {slot(t) for t in times}
     skip_closed = times[-1] - times[0] >= 8 * 86400      # need over a week of history to know when the market is closed
     out, t = [], int(times[-1])
-    for _ in range(steps * 20):
+    for _ in range(steps * 20 + 7 * 86400 // step_s):    # at least a week, so a short forecast can cross a weekend
         t += step_s
         if not skip_closed or slot(t) in seen:
             out.append(t)
