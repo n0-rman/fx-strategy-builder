@@ -5,82 +5,24 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Altanbagana Portfolio</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7'/%3E%3Cg stroke='white' stroke-width='2'%3E%3Cpath d='M11 6v20M21 5v22'/%3E%3C/g%3E%3Crect x='8' y='12' width='6' height='9' fill='white'/%3E%3Crect x='18' y='9' width='6' height='13' fill='white'/%3E%3C/svg%3E">
-<link rel="preload" href="fonts/newsreader-latin-500-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/jetbrains-mono-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="fonts/ibm-plex-mono-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
-<style>
-@font-face{font-family:"Newsreader";font-weight:500;font-display:swap;src:url(fonts/newsreader-latin-500-normal.woff2) format("woff2")}
-@font-face{font-family:"IBM Plex Mono";font-weight:400;font-display:swap;src:url(fonts/ibm-plex-mono-latin-400-normal.woff2) format("woff2")}
-@font-face{font-family:"IBM Plex Mono";font-weight:500;font-display:swap;src:url(fonts/ibm-plex-mono-latin-500-normal.woff2) format("woff2")}
-@font-face{font-family:"IBM Plex Mono";font-weight:600;font-display:swap;src:url(fonts/ibm-plex-mono-latin-600-normal.woff2) format("woff2")}
-/* Fonts: headers use the serif; everything else (text, numbers, inputs) uses IBM Plex Mono, which has dotted zeros.
-   To change the data font, edit --mono only. */
-*{box-sizing:border-box}
-:root{--fg:#000;--mut:#666;--line:#e5e5e5;--soft:#f5f5f5;--bad:#b00020;
---mono:"IBM Plex Mono",ui-monospace,Menlo,Consolas,monospace;
---serif:"Newsreader","Tiempos Headline",Georgia,serif}
-/* Everything is in rem, and rem grows with screen width: 15px on a 320px phone up to ~25px on a 4K display. */
-html{font-size:clamp(15px,11px + .36vw,36px);-webkit-text-size-adjust:100%}
-body{margin:0;min-height:100vh;display:flex;flex-direction:column;background:#fff;color:var(--fg);font:400 1rem/1.65 var(--mono);
-padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
-main{flex:1}
-.wrap{width:100%;max-width:72rem;margin:0 auto;padding:0 clamp(1rem,4vw,2.5rem)}
-h1,h2,h3{font-family:var(--serif);font-weight:500;letter-spacing:-.015em;line-height:1.12;margin:0 0 .5em}
-h1{font-size:clamp(1.9rem,5vw + .5rem,4rem);margin-top:clamp(1.5rem,6vh,4rem);overflow-wrap:anywhere}
-h2{font-size:clamp(1.4rem,2.5vw + .6rem,2.2rem)}
-a{color:inherit}.mut{color:var(--mut)}.small{font-size:.8rem}
-.back{display:inline-block;margin-top:1.25rem;color:var(--mut);text-decoration:none}.back:hover{color:var(--fg)}
-.btn{display:inline-flex;align-items:center;justify-content:center;min-height:2.9rem;padding:0 1.4rem;font:500 .95rem var(--mono);background:var(--fg);color:#fff;border:1px solid var(--fg);border-radius:.7rem;cursor:pointer;text-decoration:none}
-.btn.ghost{background:#fff;color:var(--fg)}.btn:disabled{opacity:.3;cursor:not-allowed}
-.btn:focus-visible,select:focus-visible,.drop:focus-within{outline:2px solid var(--fg);outline-offset:3px}
-.row{display:flex;flex-wrap:wrap;gap:.75rem 1rem;align-items:center;margin-top:1.25rem}
-.row label{display:flex;align-items:center;gap:.6rem}
-.panel{border:1px solid var(--line);border-radius:1rem;padding:clamp(1rem,3vw,1.75rem);margin-top:1.25rem}
-
-/* terms */
-.terms{max-height:min(55vh,34rem);overflow:auto;border:1px solid var(--line);border-radius:1rem;padding:.5rem 1.25rem 1rem 2.4rem;margin-top:1rem;font-size:.9rem}
-.terms li{margin:.8em 0;padding-left:.3rem}
-.chk{display:flex;gap:.7rem;align-items:flex-start;margin-top:1.25rem;cursor:pointer}
-.chk input{flex:none;width:1.3rem;height:1.3rem;margin:.15rem 0 0;accent-color:#000}
-
-/* calculator */
-.drop{display:flex;flex-direction:column;align-items:center;gap:.25rem;text-align:center;padding:clamp(1.75rem,6vw,3.25rem) 1rem;margin-top:1.5rem;border:1.5px dashed #b5b5b5;border-radius:1rem;cursor:pointer;transition:background .15s,border-color .15s}
-.drop:hover,.drop.on{background:var(--soft);border-color:var(--fg)}
-.ico{width:3.25rem;height:3.25rem;border-radius:50%;background:#000;color:#fff;display:grid;place-items:center;margin-bottom:.6rem}
-.ico svg{width:1.4rem;height:1.4rem}
-.drop.sm{padding:.9rem 1rem;flex-direction:row;justify-content:center;gap:.6rem}.drop.sm .ico{display:none}
-#fileinfo{margin:.6rem 0 0;overflow-wrap:anywhere}
-.maps{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,11.5rem),1fr));gap:1rem}
-.maps label{display:flex;flex-direction:column;gap:.35rem;min-width:0;font-size:.85rem;color:var(--mut)}
-select{font:inherit;color:var(--fg);width:100%;min-height:2.75rem;padding:.5rem .7rem;border:1px solid #bdbdbd;border-radius:.6rem;background:#fff}
-.row select{width:auto}
-.tag{align-self:flex-start;font-size:.65rem;border:1px solid var(--fg);color:var(--fg);border-radius:.3rem;padding:0 .35em;margin-left:.5em;vertical-align:middle}
-.msg{min-height:1.65em;margin:1rem 0 0}.msg.bad{color:var(--bad)}
-#chart{width:100%;height:clamp(18rem,55vh,60rem)}
-.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(8rem,1fr));gap:1rem;margin-top:1rem}
-.stats small{display:block;color:var(--mut);font-size:.8rem}.stats b{font-size:1.6rem;font-weight:500}
-.foot{margin-top:3rem;padding-top:1.5rem;padding-bottom:1.5rem;border-top:1px solid var(--line);color:var(--mut);font-size:.8rem;text-align:center}
-.tb{display:flex;flex-wrap:wrap;gap:.6rem 1.25rem;align-items:center;margin-bottom:.6rem;font-size:.8rem}
-.seg{display:flex;flex-wrap:wrap;gap:.35rem .6rem;align-items:center}
-.seg button{font:inherit;min-height:2rem;padding:0 .7rem;border:1px solid var(--fg);border-radius:.5rem;background:#fff;color:var(--fg);cursor:pointer}
-.seg button.on{background:var(--fg);color:#fff}
-.seg label{display:flex;align-items:center;gap:.3rem}.seg input[type=number]{width:3.6rem;font:inherit;padding:.2rem .3rem;border:1px solid #bdbdbd;border-radius:.4rem}
-.seg label:has(:disabled){opacity:.4}
-.seg button:focus-visible,.seg input:focus-visible{outline:2px solid var(--fg);outline-offset:2px}
-#note{margin:0}
-#ohlc{min-height:1.4em;margin:0 0 .4rem;color:var(--mut)}
-[hidden]{display:none!important}
-</style>
+<link rel="stylesheet" href="terminal.css">
 </head>
 <body>
+<header class="wrap" id="tools" hidden>
+  <nav aria-label="Tools"><a href="#/forecaster">Forecaster</a><a href="#/backtester">Backtester<small id="going"></small></a></nav>
+  <a class="back" href="./">Portfolio</a>
+</header>
 <main class="wrap">
 
-<!-- TERMS (required before the calculator) -->
-<section data-view="terms" hidden>
+<!-- TERMS (required before everything else) -->
+<section data-view="terms" class="stack" hidden>
   <a class="back" href="./">Back to portfolio</a>
-  <h1>Terms of Use</h1>
-  <p class="mut">Read and accept these terms to open the forecaster. Last updated December 20, 2026.</p>
+  <h1 tabindex="-1">Terms of Use</h1>
+  <p class="mut">Read and accept these terms to open the forecaster and the backtester. Last updated December 27, 2026.</p>
   <ol class="terms" tabindex="0">
-    <li><b>Information only.</b> This tool produces statistical forecasts for educational and informational purposes. It is not investment, financial, trading, tax or legal advice, and nothing it shows is a recommendation or an offer to buy or sell anything.</li>
+    <li><b>Information only.</b> This tool produces statistical forecasts and tests trading rules on past prices, for educational and informational purposes. It is not investment, financial, trading, tax or legal advice, and nothing it shows is a recommendation or an offer to buy or sell anything.</li>
     <li><b>No guarantee.</b> Forecasts are model estimates. They can be wrong, incomplete or misleading, and past prices do not predict future prices.</li>
     <li><b>Your decisions, your risk.</b> You alone are responsible for every decision you make and every result that follows. Trading currencies and leveraged products carries a high risk of loss, including losing more than you invested.</li>
     <li><b>Provided "as is".</b> The tool and its output come without warranties of any kind, express or implied, including accuracy, reliability, availability and fitness for a particular purpose.</li>
@@ -95,69 +37,133 @@ select{font:inherit;color:var(--fg);width:100%;min-height:2.75rem;padding:.5rem 
   <div class="row"><button class="btn" id="accept" disabled>Accept and continue</button><a class="btn ghost" href="./">Decline</a></div>
 </section>
 
-<!-- FORECASTER -->
-<section data-view="forecast" hidden>
-  <a class="back" href="./">Back to portfolio</a>
-  <h1>FX Forecast</h1>
-  <p class="mut">Upload price history, confirm the columns, then get a range forecast in 30-minute steps.</p>
+<!-- INPUT: what to run. The price file belongs to both tools, the rest to one of them. -->
+<section data-view="inputs" hidden>
+  <header class="bar"><h1 tabindex="-1">Inputs</h1><button class="btn ghost end" id="back" hidden>Back to workspace</button></header>
+  <p class="notice" id="offline" role="alert" hidden></p>
+  <div class="grid cols">
 
-  <label class="drop" id="drop">
-    <input type="file" id="file" accept=".csv,.tsv,.txt" hidden>
-    <span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4M6 10l6-6 6 6M4 20h16"/></svg></span>
-    <b id="droptxt">Drop a CSV file here</b><span class="mut" id="dropsub">or tap to choose one</span>
-  </label>
-  <p class="mut small">Historical data: <a href="https://sbp.forexsb.com/#data-export" target="_blank" rel="noopener noreferrer">sbp.forexsb.com</a>. Data not included. Obtain it from the provider and check its terms of use.</p>
-  <p id="fileinfo" class="mut small" hidden></p>
-
-  <div id="map" class="panel" hidden>
-    <h2>Match your columns</h2>
-    <p class="mut">Filled in automatically from the numbers where possible. Fix anything that looks wrong. Volume is required.</p>
-    <div class="maps" id="maps"></div>
-    <p id="msg" class="msg" role="status"></p>
-    <div class="row">
-      <label>Horizon
-        <select id="days"><option value="1">1 day</option><option value="2">2 days</option><option value="3">3 days</option><option value="5">5 days</option></select>
-      </label>
-      <button class="btn" id="run" disabled>Run forecast</button>
+  <section class="pane stack" aria-labelledby="h-data"><h2 id="h-data">1 Data</h2>
+    <label class="drop" id="drop">
+      <input type="file" id="file" accept=".csv,.tsv,.txt" class="vh">
+      <span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4M6 10l6-6 6 6M4 20h16"/></svg></span>
+      <b id="droptxt">Drop a CSV file here</b><span class="mut" id="dropsub">or tap to choose one</span>
+    </label>
+    <div class="field" id="before" hidden><label for="stored">Loaded before</label><select id="stored"></select></div>
+    <p class="mut small">Historical data: <a href="https://sbp.forexsb.com/#data-export" target="_blank" rel="noopener noreferrer">sbp.forexsb.com</a>. Data not included. Obtain it from the provider and check its terms of use.</p>
+    <p id="fileinfo" class="mut small" hidden></p>
+    <div class="field" id="which" hidden><label for="symbol">Instrument</label><select id="symbol"></select></div>
+    <div id="map" hidden>
+      <table class="data maps"><caption><span>Filled in from the numbers. Compare the last bar with your chart, and fix what looks wrong.</span></caption>
+        <thead><tr><th scope="col" class="l">Field</th><th scope="col" class="l">Column</th><th scope="col">Last bar</th></tr></thead>
+        <tbody id="maps"></tbody>
+        <tbody id="units" hidden><tr><th scope="row"><label for="spread_unit">Spread is in</label></th><td><select id="spread_unit"><option value="">not sure</option><option value="points">points</option><option value="pips">pips</option><option value="price">price</option></select></td><td id="v-unit"></td></tr></tbody>
+      </table>
     </div>
+    <p id="msg" role="status"></p>
+    <div id="stored-as" class="stack"></div>
+  </section>
+
+  <section class="pane stack" id="ahead" data-for="forecaster" aria-labelledby="h-ahead"><h2 id="h-ahead">2 Forecast</h2>
+    <div class="field"><label for="days">How far ahead</label><select id="days"><option value="1">1 day</option><option value="2">2 days</option><option value="3">3 days</option><option value="5">5 days</option></select></div>
+    <p>The Kronos model reads the last 100 half-hour bars and simulates 20 ways the price could go on. The chart shows their middle and the range that holds 8 of 10.</p>
+    <p class="mut small">It needs bars of 30 minutes or finer.</p>
+  </section>
+
+  <section class="pane stack" data-for="backtester" aria-labelledby="h-rules"><h2 id="h-rules">2 Strategy</h2>
+    <div class="field"><label for="strategy">Strategy</label><select id="strategy"></select></div>
+    <p class="mut small" id="about"></p>
+    <textarea id="yaml" rows="19" spellcheck="false" aria-label="Strategy text" aria-describedby="problems" hidden></textarea>
+    <div id="problems" role="alert"></div>
+  </section>
+
+  <section class="pane stack" id="costs" data-for="backtester" aria-labelledby="h-costs"><h2 id="h-costs">3 Costs and size</h2>
+    <p class="mut small">Money is in the second currency of the pair.</p>
+    <div class="fields">
+      <div class="field" id="own" hidden><label for="file_spread">Spread of each bar from the file</label><span><input type="checkbox" id="file_spread"></span></div>
+      <div class="field"><label for="spread">Spread, pips</label><input class="n" id="spread" inputmode="decimal" autocomplete="off"></div>
+      <div class="field"><label for="slippage">Slippage per fill, pips</label><input class="n" id="slippage" inputmode="decimal" autocomplete="off"></div>
+      <div class="field"><label for="commission">Commission per lot, each way</label><input class="n" id="commission" inputmode="decimal" autocomplete="off"></div>
+      <div class="field"><label for="funding_long">Overnight cost of a long, % a year</label><input class="n" id="funding_long" autocomplete="off"></div>
+      <div class="field"><label for="funding_short">Overnight cost of a short, % a year</label><input class="n" id="funding_short" autocomplete="off"></div>
+      <div class="field"><label for="equity">Account at the start</label><input class="n" id="equity" inputmode="decimal" autocomplete="off" value="10000"></div>
+      <div class="field"><label for="kind">Size each trade by</label><select id="kind"><option value="risk">Risk</option><option value="volatility">Volatility</option></select></div>
+      <div class="field" id="steady" hidden><label for="vol_target">Wanted volatility, % a year</label><input class="n" id="vol_target" inputmode="decimal" autocomplete="off" value="10"></div>
+      <div class="field"><label for="max_leverage">Largest leverage</label><input class="n" id="max_leverage" inputmode="decimal" autocomplete="off" value="30"></div>
+    </div>
+  </section>
   </div>
 
-  <div id="out" class="panel" hidden>
-    <div class="tb"><span class="seg" id="tfs"></span><span class="seg"><label><input type="checkbox" id="merge">Merge candles</label></span><span class="seg" id="lay"></span><span class="seg" id="ind"></span></div>
-    <p id="note" class="small"></p>
-    <p id="ohlc" class="small"></p>
-    <div id="chart"></div>
-    <div class="stats" id="stats"></div>
+  <div class="runbar">
+    <p id="refused" role="alert"></p>
+    <div class="row"><button class="btn" id="run"><span data-for="forecaster">Run forecast</span><span data-for="backtester">Run backtest</span></button><kbd class="mut small" id="keys"></kbd><p class="mut small" id="plan" data-for="backtester"></p></div>
   </div>
-  <p class="mut small" style="margin-top:1.25rem">Not financial advice. Forecasts are statistical estimates and can be wrong.</p>
 </section>
 
+<!-- WORKSPACE: what came out. The chart stays where it is; what is drawn on it and what stands beside it belong to the tool in front. -->
+<section data-view="workspace" hidden>
+  <header class="bar"><button class="btn ghost" id="edit">Edit inputs</button><h1 tabindex="-1" id="title"></h1><p id="status" role="status"></p><button class="btn ghost end" id="print" data-for="backtester" hidden>Print report</button></header>
+  <div class="grid ws">
+  <section class="pane" id="out" aria-label="Chart" hidden>
+    <div class="tb"><span class="seg" id="tfs"></span><span class="seg"><label><input type="checkbox" id="merge">Merge candles</label></span><span class="seg" id="lay"></span><span class="seg" id="ind"></span><span class="seg" id="marks"></span></div>
+    <p id="ohlc" class="small"></p>
+    <div class="frame"><div id="chart"></div><button id="find" hidden></button></div>
+    <p id="note" class="small mut"></p>
+    <div id="trade" class="stack" data-for="backtester"></div>
+  </section>
+  <section class="pane stack" id="ahead-pane" data-for="forecaster" aria-label="Forecast">
+    <span class="seg" id="horizon" role="group" aria-label="How far ahead"></span>
+    <p class="notice" id="old-forecast" hidden>The inputs have changed since this forecast. <button class="link" data-run>Run again</button></p>
+    <div id="said" class="stack"></div>
+  </section>
+  <section class="pane stack" id="verdict-pane" data-for="backtester" aria-label="Verdict">
+    <p class="notice" id="old-run" hidden></p>
+    <div id="verdict"></div>
+  </section>
+  <section class="pane" id="results" data-for="backtester" aria-label="Results" hidden></section>
+  </div>
+</section>
+
+<p class="mut small disclaimer">Not financial advice. Forecasts are statistical estimates and can be wrong.</p>
 </main>
 <footer class="wrap foot">&copy; 2026 Altanbagana. All rights reserved. <a href="legal.html#impressum">Impressum</a> <a href="legal.html#privacy">Privacy</a></footer>
+<article id="report"></article>
 
 <script defer src="vendor/lightweight-charts.standalone.production.js"></script>
+<script type="module" src="js/workspace.js"></script>
 <script>
-/* Forecast server contract (wire this to your Kronos code):
-   POST API_URL  {interval_minutes:30, steps:N, candles:[{time(unix s),open,high,low,close,volume}, ...]}
-   returns       {times:[unix s ...N], low:[...N], mid:[...N], high:[...N]}   (a range, e.g. 10th / 50th / 90th percentile) */
-const API_URL='/api/forecast', MAX_CONTEXT=1024, FSTEP=30;   /* FSTEP: minutes per forecast step */
+/* This script: the two tools and their views, the terms gate, reading a price file.
+   js/chart.js: the chart and what is drawn on it.  js/inputs.js: price files on the server, strategy, costs.
+   js/workspace.js: forecasts and runs.  js/results.js: results as text and tables.  The modules use the names declared here. */
+const FSTEP=30;   /* minutes per step of a live forecast */
+['400','600'].forEach(w=>document.fonts.load(w+' 12px "IBM Plex Mono"'));   /* early, because a canvas does not redraw when its font arrives late */
 const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
-const ROLES=[['time','Date / time'],['open','Open'],['high','High'],['low','Low'],['close','Close'],['volume','Volume *']];
+const ROLES=[['time','Date / time'],['open','Open'],['high','High'],['low','Low'],['close','Close'],['volume','Volume'],['spread','Spread']];
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 
-/* ---------- routing and terms gate ---------- */
+/* ---------- tools, views and the terms gate ---------- */
+/* Addresses: #/forecaster/inputs, #/backtester/workspace and so on. #/backtester alone opens the view that tool was left in. */
+const left={__proto__:null,forecaster:'inputs',backtester:'inputs'};
+const OLD={__proto__:null,forecast:'forecaster/inputs',input:'forecaster/inputs',workspace:'forecaster/workspace'};   /* addresses of earlier versions */
+let tool='forecaster',view='',after='forecaster/inputs';
 let accepted=false; try{accepted=!!sessionStorage.getItem('fx_tos')}catch(e){}
 function route(){
-  let v=location.hash.replace(/^#\/?/,'')||'terms';
-  if(!['terms','forecast'].includes(v))v='terms';
-  if(v==='forecast'&&!accepted){v='terms';history.replaceState(null,'','#/terms')}
-  $$('[data-view]').forEach(s=>s.hidden=s.dataset.view!==v);
-  if(v==='terms'){$('#agree').checked=false;$('#accept').disabled=true}
-  scrollTo(0,0);
+  const hash=location.hash.replace(/^#\/?/,''),[t,v=left[t]]=(OLD[hash]||hash).split('/'),known=left[t]&&['inputs','workspace'].includes(v);
+  if(known&&!accepted)after=t+'/'+v;                    /* where to go once the terms are accepted */
+  const open=known&&accepted,at=open?t+'/'+v:'terms',next=open?v:'terms';
+  if(hash!==at)history.replaceState(null,'','#/'+at);
+  if(open){tool=t;left[t]=v;document.body.dataset.tool=t}else{$('#agree').checked=false;$('#accept').disabled=true}
+  $('#tools').hidden=!open;
+  $$('#tools nav a').forEach(a=>a.ariaCurrent=a.hash==='#/'+tool?'page':null);
+  $$('[data-view]').forEach(s=>s.hidden=s.dataset.view!==next);
+  if(next!==view)scrollTo(0,0);                         /* another tool in the same view keeps the page, and so the chart, where it is */
+  view=next;
+  dispatchEvent(new Event('view'));
 }
+function go(where){history.pushState(null,'','#/'+where);route();$('[data-view="'+view+'"] h1').focus()}
 addEventListener('hashchange',route);route();
 $('#agree').onchange=e=>$('#accept').disabled=!e.target.checked;
-$('#accept').onclick=()=>{accepted=true;try{sessionStorage.setItem('fx_tos','1')}catch(e){}location.hash='#/forecast'};
+$('#accept').onclick=()=>{accepted=true;try{sessionStorage.setItem('fx_tos','1')}catch(e){}go(after)};
 
 /* ---------- CSV reading ---------- */
 const num_=s=>s==null||String(s).trim()===''?NaN:Number(String(s).trim().replace(',','.'));
@@ -181,7 +187,8 @@ function parseCSV(text){
    High is >= every other price column, Low is <= every other price column.
    Open vs Close: a bar's close lands next to the next bar's open, so the pairing with the smaller gap wins.
    Price columns sit close to each other in value; volume does not, so it is what is left over (header name breaks ties). */
-function guess(rows){
+function guess(rows,head){
+  if(!head&&exported(rows))return {time:0,open:2,high:3,low:4,close:5,volume:6,spread:7};
   const n=rows.length,w=rows[0].length,sel={},num={};
   const tcol=[...Array(w).keys()].find(j=>rows.filter(r=>Number.isFinite(toTime(r[j]))).length>=n*.95);
   if(tcol!==undefined){sel.time=tcol; if(toTime(rows[0][tcol])>toTime(rows[n-1][tcol]))rows.reverse()}
@@ -203,227 +210,102 @@ function guess(rows){
   const [x,y]=P.filter(k=>k!==H&&k!==L);
   const link=(a,b)=>{let s=0;for(let i=0;i<n-1;i++)s+=Math.abs(num[b][i]-num[a][i+1]);return s};
   const [O,C]=link(x,y)<=link(y,x)?[x,y]:[y,x];
-  const V=rest.find(k=>/vol/i.test(S.names[k]))??rest[0];
+  const X=rest.find(k=>/spread/i.test(S.names[k])),V=rest.find(k=>/vol/i.test(S.names[k]))??rest.find(k=>k!==X);
   Object.assign(sel,{open:O,high:H,low:L,close:C});
   if(V!==undefined)sel.volume=V;
+  if(X!==undefined)sel.spread=X;
   return sel;
+}
+/* The provider's export: no header, always date, time, open, high, low, close, volume, spread. By their values alone the
+   last two can be mistaken for each other, so this layout is recognised by position. */
+function exported(rows){
+  const fits=r=>r.length===8&&/^\d{4}.\d\d.\d\d$/.test(r[0])&&CLOCK.test(r[1])&&r.slice(2).every(x=>Number.isFinite(num_(x)))&&
+    [2,4,5].every(k=>num_(r[3])>=num_(r[k])&&num_(r[4])<=num_(r[k]));
+  return rows.filter(fits).length>=rows.length*.95;
 }
 
 /* ---------- state, upload, mapping ---------- */
-const S={rows:[],names:[],sel:{},auto:new Set(),c:[],step:0,dec:5,file:''};
+const S={rows:[],names:[],sel:{},file:''};
+/* The price file both tools share, once it can be used: {c: bars, step: minutes, dec: decimals}. The same prices are always the same object,
+   however they were loaded, and the chart keeps its candles as long as the object stays the same. */
+const draft={file:null,columns:null},loaded=[];
+function once(file){
+  const same=f=>f.c.length===file.c.length&&f.c.every((x,i)=>Object.keys(x).every(k=>x[k]===file.c[i][k]));
+  return loaded.find(same)||(loaded.push(file),file);
+}
 const dz=$('#drop');
 ['dragover','dragenter'].forEach(t=>dz.addEventListener(t,e=>{e.preventDefault();dz.classList.add('on')}));
 ['dragleave','drop'].forEach(t=>dz.addEventListener(t,e=>{e.preventDefault();dz.classList.remove('on')}));
 dz.addEventListener('drop',e=>load(e.dataTransfer.files[0]));
 $('#file').onchange=e=>{const f=e.target.files[0];e.target.value='';load(f)};
+$('#maps').onchange=e=>{const s=e.target;S.sel[s.dataset.r]=s.value===''?undefined:+s.value;check()};
+$('#spread_unit').onchange=()=>check();
 
 async function load(f){
   if(!f)return;
   const rows=parseCSV(await f.text());
-  if(document.readyState!=='complete')await new Promise(r=>addEventListener('load',r,{once:true}));   /* chart library */
   const head=rows.length&&!rows[0].some(c=>/\d/.test(c));
-  S.names=head?rows.shift():(rows[0]||[]).map((_,i)=>'Column '+(i+1));
+  S.names=head?rows.shift():(rows[0]||[]).map((_,i)=>String(i+1));
   S.rows=rows;S.file=f.name;
-  if(rows.length<2){$('#map').hidden=false;return setMsg('That file has no data rows.',1)}
-  S.sel=guess(rows);S.auto=new Set(Object.keys(S.sel));
+  if(rows.length<2){$('#map').hidden=true;draft.file=null;return tell('That file has no data rows.',1)}
+  S.sel=guess(rows,head);
+  $('#spread_unit').value=S.sel.spread!==undefined&&rows.every(r=>/^\d*$/.test(r[S.sel.spread]||''))?'points':'';   /* whole numbers: MetaTrader and the provider count in points */
   showMap();
 }
 function showMap(){
   $('#map').hidden=false;dz.classList.add('sm');
   $('#droptxt').textContent='Replace file';$('#dropsub').textContent='drop or tap';
-  const fi=$('#fileinfo');fi.hidden=false;fi.textContent=S.file+', '+S.rows.length.toLocaleString()+' rows';
-  $('#maps').innerHTML=ROLES.map(([r,l])=>'<label>'+l+(S.auto.has(r)?'<span class="tag">auto</span>':'')+
-    '<select data-r="'+r+'"><option value="">Choose a column</option>'+
-    S.names.map((n,j)=>'<option value="'+j+'"'+(S.sel[r]===j?' selected':'')+'>'+esc(n)+'</option>').join('')+'</select></label>').join('');
-  $$('#maps select').forEach(s=>s.onchange=()=>{
-    S.sel[s.dataset.r]=s.value===''?undefined:+s.value;
-    const t=s.previousElementSibling;if(t)t.remove();
-    check();
-  });
+  const fi=$('#fileinfo');fi.hidden=false;fi.textContent=S.file+', '+S.rows.length.toLocaleString('en-US')+' rows';
+  $('#maps').innerHTML=ROLES.map(([r,l])=>'<tr><th scope="row"><label for="c-'+r+'">'+l+'</label></th><td><select id="c-'+r+'" data-r="'+r+'"><option value="">'+(r==='spread'?'none':'Choose')+'</option>'+
+    S.names.map((n,j)=>'<option value="'+j+'"'+(S.sel[r]===j?' selected':'')+'>'+esc(n)+'</option>').join('')+'</select></td><td id="v-'+r+'"></td></tr>').join('');
   check();
 }
-function setMsg(t,bad){const m=$('#msg');m.textContent=t;m.className='msg'+(bad?' bad':'');$('#run').disabled=!!bad}
+function tell(t,bad){const m=$('#msg');m.textContent=t;m.className=bad?'bad':'';dispatchEvent(new Event('bars'))}   /* js/inputs.js sends usable bars to the server */
 
-function build(){
-  const s=S.sel,R=S.rows;
-  let t=R.map(r=>toTime(r[s.time]));
-  if(t.filter(Number.isFinite).length<R.length*.95)return null;
-  /* date and time of day in two separate columns (common in MetaTrader exports) */
-  const nx=R.map(r=>/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/.exec((r[s.time+1]||'').trim()));
-  if(t.filter(Number.isFinite).every(x=>x%86400===0)&&nx.every(Boolean))t=t.map((x,i)=>x+nx[i][1]*3600+nx[i][2]*60+(+nx[i][3]||0));
+const CLOCK=/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/;
+function times(){   /* seconds as printed in the file; date and time of day may sit in two neighbouring columns (common in MetaTrader exports) */
+  const R=S.rows,k=S.sel.time,t=R.map(r=>k===undefined?NaN:toTime(r[k])),read=t.filter(Number.isFinite);
+  if(read.length<R.length*.95)return null;
+  const nx=R.map(r=>CLOCK.exec((r[k+1]||'').trim()));
+  return read.every(x=>x%86400===0)&&nx.every(Boolean)?t.map((x,i)=>x+nx[i][1]*3600+nx[i][2]*60+(+nx[i][3]||0)):t;
+}
+function lastBar(t){   /* the newest row as it was read, next to the columns it came from */
+  let at=0,newest=-Infinity;(t||[]).forEach((x,i)=>{if(x>newest){newest=x;at=i}});
+  const value=r=>num_(S.rows[at][S.sel[r]]),points=$('#spread_unit').value==='points'&&value('spread');
+  ROLES.forEach(([r])=>$('#v-'+r).textContent=S.sel[r]===undefined?'':r==='time'?(t?new Date(newest*1000).toISOString().slice(0,16).replace('T',' '):'not a time'):
+    Number.isFinite(value(r))?value(r).toLocaleString('en-US',{maximumFractionDigits:8}):'not a number');
+  $('#v-unit').textContent=points>=0&&points!==false?points/10+' pips':'';
+}
+function build(t){
+  const s=S.sel,col={time:t};
+  ROLES.slice(1).forEach(([r])=>{if(s[r]!==undefined)col[r]=S.rows.map(row=>num_(row[s[r]]))});
   const out=[];
-  R.forEach((r,i)=>{
-    const c={time:t[i],open:num_(r[s.open]),high:num_(r[s.high]),low:num_(r[s.low]),close:num_(r[s.close]),volume:num_(r[s.volume])};
+  t.forEach((time,i)=>{
+    const c={time,open:col.open[i],high:col.high[i],low:col.low[i],close:col.close[i],volume:col.volume[i]};
     if(Object.values(c).every(Number.isFinite))out.push(c);
   });
   out.sort((a,b)=>a.time-b.time);
   const u=out.filter((c,i)=>!i||c.time!==out[i-1].time);
   const d=u.slice(1).map((c,i)=>c.time-u[i].time).sort((a,b)=>a-b);
-  S.step=Math.round((d[d.length>>1]||0)/60);
-  S.dec=Math.min(6,Math.max(2,...R.slice(0,200).map(r=>((r[s.close]||'').split(/[.,]/)[1]||'').length)));
-  return u;
+  draft.columns=col;
+  return {c:u,step:Math.round((d[d.length>>1]||0)/60),dec:Math.min(6,Math.max(2,...S.rows.slice(0,200).map(r=>((r[s.close]||'').split(/[.,]/)[1]||'').length)))};
 }
 function check(){
-  const miss=ROLES.filter(([r])=>S.sel[r]===undefined);
-  if(miss.length){
-    return setMsg(miss.length===1&&miss[0][0]==='volume'?'Volume is required. Pick the volume column to continue.':
-      'Choose a column for: '+miss.map(m=>m[1].replace(' *','')).join(', ')+'.',1);
-  }
-  if(new Set(ROLES.map(([r])=>S.sel[r])).size<ROLES.length)return setMsg('Each field needs its own column.',1);
-  const c=build();
-  if(!c)return setMsg('The date / time column could not be read. Pick the column that holds timestamps.',1);
-  if(c.length<64)return setMsg('Need at least 64 valid rows of history; found '+c.length+'.',1);
+  draft.file=draft.columns=null;
+  $('#units').hidden=S.sel.spread===undefined;
+  const t=times();
+  lastBar(t);
+  const miss=ROLES.filter(([r])=>r!=='spread'&&S.sel[r]===undefined),used=ROLES.map(([r])=>S.sel[r]).filter(x=>x!==undefined);
+  if(miss.length)return tell(miss.length===1&&miss[0][0]==='volume'?'Volume is required. Pick the volume column to continue.':'Choose a column for: '+miss.map(m=>m[1]).join(', ')+'.',1);
+  if(new Set(used).size<used.length)return tell('Each field needs its own column.',1);
+  if(!t)return tell('The date / time column could not be read. Pick the column that holds timestamps.',1);
+  const file=build(t),c=file.c;
+  if(c.length<64)return tell('Need at least 64 valid rows of history; found '+c.length+'.',1);
   const bad=c.filter(x=>x.high<x.low).length/c.length;
-  if(bad>.02)return setMsg('High is below Low in '+Math.round(bad*100)+'% of rows. Check the High and Low columns.',1);
-  S.c=c;
-  if(!drawHistory())return setMsg('The chart library could not load. Check your internet connection and reload.',1);
-  if(S.step>FSTEP)return setMsg('Your data has '+S.step+'-minute bars. The forecast needs '+FSTEP+'-minute or finer data.',1);
-  setMsg('Ready: '+c.length.toLocaleString()+' candles, '+S.step+' min bars.',0);
+  if(bad>.02)return tell('High is below Low in '+Math.round(bad*100)+'% of rows. Check the High and Low columns.',1);
+  draft.file=once(file);
+  tell('Ready: '+c.length.toLocaleString('en-US')+' candles, '+file.step+' min bars.');
 }
-
-/* ---------- chart (TradingView Lightweight Charts) ---------- */
-let chart,candle,hi,lo,mid,axis,paths=[],ix={},tf=0,lastF=null,frame=0;
-const MAXBARS=12000,lay={hist:1,mean:1,band:1,paths:1},cfg={sma:{on:0,p:[20]},ema:{on:0,p:[50]},bb:{on:0,p:[20,2]}};
-const lbl=m=>m<60?'M'+m:m<1440?'H'+m/60:'D'+m/1440;
-const count=(n,unit)=>+n.toFixed(2)+' '+unit+(n===1?'':'s');
-const span=m=>m<60?count(m,'minute'):m<1440?count(m/60,'hour'):count(m/1440,'day');
-const ln=(color,w=1,st=0)=>chart.addLineSeries({color,lineWidth:w,lineStyle:st,priceLineVisible:false,lastValueVisible:false,crosshairMarkerVisible:false});
-function resample(c,m){   /* OHLC aggregation to m-minute bars */
-  if(m<=S.step)return c;
-  const s=m*60,o=[];
-  for(const x of c){const k=Math.floor(x.time/s)*s,l=o[o.length-1];
-    if(l&&l.time===k){l.high=Math.max(l.high,x.high);l.low=Math.min(l.low,x.low);l.close=x.close;l.volume+=x.volume}
-    else o.push({time:k,open:x.open,high:x.high,low:x.low,close:x.close,volume:x.volume})}
-  return o;
-}
-const sma=(c,n)=>{const o=[];let s=0;c.forEach((x,i)=>{s+=x.close;if(i>=n)s-=c[i-n].close;if(i>=n-1)o.push({time:x.time,value:s/n})});return o};
-const ema=(c,n)=>{const k=2/(n+1),o=[];let e;c.forEach((x,i)=>{e=i?x.close*k+e*(1-k):x.close;if(i>=n-1)o.push({time:x.time,value:e})});return o};
-function boll(c,n,m){const U=[],M=[],B=[];for(let i=n-1;i<c.length;i++){let s=0,q=0;for(let j=i-n+1;j<=i;j++){s+=c[j].close;q+=c[j].close*c[j].close}
-  const mu=s/n,sd=Math.sqrt(Math.max(0,q/n-mu*mu)),t=c[i].time;M.push({time:t,value:mu});U.push({time:t,value:mu+m*sd});B.push({time:t,value:mu-m*sd})}return[U,M,B]}
-function refreshInd(){
-  const d=S.v||[],n=k=>Math.max(2,Math.round(cfg[k].p[0]))||2;
-  ix.sma.setData(cfg.sma.on?sma(d,n('sma')):[]);ix.ema.setData(cfg.ema.on?ema(d,n('ema')):[]);
-  const b=cfg.bb.on?boll(d,n('bb'),cfg.bb.p[1]||2):[[],[],[]];ix.bbU.setData(b[0]);ix.bbM.setData(b[1]);ix.bbL.setData(b[2]);
-}
-function layers(){
-  candle.applyOptions({visible:!!lay.hist});mid.applyOptions({visible:!!lay.mean});
-  [hi,lo].forEach(s=>s.applyOptions({visible:!!lay.band}));paths.forEach(s=>s.applyOptions({visible:!!lay.paths}));
-}
-function buildTools(){
-  $('#lay').innerHTML=[['hist','History'],['mean','Mean'],['band','Range'],['paths','Paths']].map(([k,l])=>'<label><input type="checkbox" data-l="'+k+'" checked>'+l+'</label>').join('');
-  $('#ind').innerHTML=[['sma','SMA'],['ema','EMA'],['bb','Bollinger']].map(([k,l])=>'<label><input type="checkbox" data-i="'+k+'">'+l+
-    cfg[k].p.map((v,i)=>'<input type="number" aria-label="'+l+(i?' deviation':' period')+'" data-k="'+k+'" data-n="'+i+'" value="'+v+'" min="'+(i?.5:2)+'" step="'+(i?.5:1)+'">').join('')+'</label>').join('');
-  $('#tfs').onclick=e=>{const b=e.target.closest('button');if(b){tf=+b.dataset.tf;view()}};
-  $('#merge').onchange=view;
-  $('#lay').onchange=e=>{lay[e.target.dataset.l]=e.target.checked;layers()};
-  $('#ind').onchange=e=>{const t=e.target;if(t.dataset.i)cfg[t.dataset.i].on=t.checked?1:0;else if(+t.value>0)cfg[t.dataset.k].p[+t.dataset.n]=+t.value;refreshInd()};
-}
-function ensureChart(){
-  if(chart)return true;
-  if(!window.LightweightCharts)return false;
-  const el=$('#chart');
-  chart=LightweightCharts.createChart(el,{width:el.clientWidth,height:el.clientHeight,
-    layout:{background:{color:'#ffffff'},textColor:'#000',fontFamily:'IBM Plex Mono, monospace'},
-    grid:{vertLines:{color:'#f0f0f0'},horzLines:{color:'#f0f0f0'}},
-    rightPriceScale:{borderColor:'#dddddd'},timeScale:{borderColor:'#dddddd',timeVisible:true,secondsVisible:false}});
-  candle=chart.addCandlestickSeries({upColor:'#ffffff',downColor:'#000000',borderUpColor:'#000000',borderDownColor:'#000000',wickUpColor:'#000000',wickDownColor:'#000000'});
-  const band=c=>chart.addAreaSeries({lineColor:'#000000',lineWidth:1,lineStyle:2,topColor:c,bottomColor:c,priceLineVisible:false,lastValueVisible:false,crosshairMarkerVisible:false});
-  hi=band('rgba(0,0,0,0.12)');lo=band('#ffffff');   /* high band shaded, low band painted white, so only the range between them stays shaded */
-  mid=chart.addLineSeries({color:'#000000',lineWidth:2,priceLineVisible:false});
-  axis=ln('transparent');   /* holds no prices, only the time slots the forecast covers */
-  ix={sma:ln('#555555'),ema:ln('#1a56db'),bbU:ln('#9a6700'),bbM:ln('#9a6700',1,2),bbL:ln('#9a6700')};
-  chart.subscribeCrosshairMove(p=>{const d=p.seriesData&&p.seriesData.get(candle);
-    $('#ohlc').textContent=d?['open','high','low','close'].map(k=>k[0].toUpperCase()+' '+d[k].toFixed(S.dec)).join('   '):''});
-  new ResizeObserver(()=>chart.applyOptions({width:el.clientWidth,height:el.clientHeight})).observe(el);
-  buildTools();
-  return true;
-}
-function view(){   /* whole history at the chosen timeframe; "Merge candles" joins neighbours until at most about MAXBARS remain */
-  const opts=[S.step,...[15,60,240,1440].filter(m=>m>S.step)];
-  if(!opts.includes(tf))tf=opts.find(m=>S.c.length*S.step/m<=MAXBARS)||opts[opts.length-1];
-  $('#tfs').innerHTML=opts.map(m=>'<button data-tf="'+m+'"'+(m===tf?' class="on"':'')+'>'+lbl(m)+'</button>').join('');
-  const bars=resample(S.c,tf),n=Math.ceil(bars.length/MAXBARS),merge=$('#merge');
-  merge.disabled=n<2;
-  S.size=merge.checked?tf*n:tf;   /* minutes per candle on screen */
-  S.v=S.size>tf?resample(S.c,S.size):bars;
-  candle.setData(S.v);refreshInd();renderF();fit();layers();
-}
-/* The chart gives every time slot the same width, so the forecast has to use the same slots as the candles. */
-const slotOf=t=>Math.floor(t/(S.size*60))*S.size*60;
-function forecastSlots(){   /* every candle-sized slot from the last candle to the end of the forecast */
-  const o=[];let k=S.v[S.v.length-1].time;
-  for(const t of lastF.times)for(let s=t;s<t+FSTEP*60;s+=S.size*60)if(slotOf(s)>k)o.push({time:k=slotOf(s)});
-  return o;
-}
-function forecastLines(){   /* [series, points] for every forecast line; each value is a close, so it sits in the slot where its step ends */
-  const lb=S.v[S.v.length-1].time,start={time:lb,value:S.c[S.c.length-1].close};
-  const L=a=>{const o=[start];lastF.times.forEach((t,i)=>{const k=slotOf(t+FSTEP*60-1);if(k<=lb)return;const q=o[o.length-1];if(q.time===k)q.value=a[i];else o.push({time:k,value:a[i]})});return o};
-  return [[mid,L(lastF.mid)],[hi,L(lastF.high)],[lo,L(lastF.low)],...paths.map((s,i)=>[s,L(lastF.paths[i])])];
-}
-function fit(){   /* the forecast with some history before it, or the history alone */
-  const ts=chart.timeScale();
-  if(!lastF){ts.applyOptions({minBarSpacing:.5});return ts.fitContent()}
-  const n=S.v.length,ahead=forecastSlots().length+2,back=Math.min(n,Math.max(80,ahead*3));
-  ts.applyOptions({minBarSpacing:Math.min(.5,$('#chart').clientWidth/(back+ahead))});
-  ts.setVisibleLogicalRange({from:n-back,to:n+ahead});
-}
-function fadeBand(b){   /* band opacity 0..1 */
-  const line='rgba(0,0,0,'+b+')',shade='rgba(0,0,0,'+.12*b+')',white='rgba(255,255,255,'+b+')';
-  hi.applyOptions({topColor:shade,bottomColor:shade,lineColor:line});
-  lo.applyOptions({topColor:white,bottomColor:white,lineColor:line});
-}
-function renderF(){   /* the whole forecast at once; stops a reveal that is still running */
-  cancelAnimationFrame(frame);
-  const slots=lastF?forecastSlots():[];
-  axis.setData(slots);
-  $('#note').textContent='1 candle = '+span(S.size)+(S.size>S.step?' (merged from '+S.step+'-minute data)':'')+'.'+
-    (lastF?' The '+lastF.times.length*FSTEP/1440+'-day forecast is drawn to the same scale: '+count(slots.length,'candle')+' wide.':'');
-  if(!lastF)return;
-  forecastLines().forEach(([s,pts])=>s.setData(pts));fadeBand(1);
-}
-function reveal(){   /* draws left to right after the forecast returns; the range fades in behind the mean path */
-  if(matchMedia('(prefers-reduced-motion: reduce)').matches)return;
-  const lines=forecastLines(),n=lines[0][1].length,t0=performance.now(),ease=x=>1-Math.pow(1-x,3);
-  let shown=Math.min(2,n);
-  lines.forEach(([s,pts])=>s.setData(pts.slice(0,shown)));fadeBand(0);
-  frame=requestAnimationFrame(function step(now){   /* adds only the new points each frame instead of redrawing every line */
-    const p=Math.min(1,Math.max(0,(now-t0)/2600)),upto=Math.ceil(n*ease(p));
-    for(;shown<upto;shown++)lines.forEach(([s,pts])=>s.update(pts[shown]));
-    fadeBand(ease(Math.max(0,(p-.25)/.75)));
-    if(p<1)frame=requestAnimationFrame(step);
-  });
-}
-function drawHistory(){
-  $('#out').hidden=false;
-  if(!ensureChart())return false;
-  cancelAnimationFrame(frame);lastF=null;[hi,lo,mid].forEach(s=>s.setData([]));paths.forEach(s=>chart.removeSeries(s));paths=[];
-  $('#stats').innerHTML='';
-  view();
-  return true;
-}
-
-$('#run').onclick=async()=>{
-  const b=$('#run'),days=+$('#days').value;
-  b.disabled=true;$('#msg').className='msg';$('#msg').textContent='Running forecast...';
-  try{
-    const need=Math.ceil(MAX_CONTEXT*Math.max(FSTEP,S.step)/Math.max(1,S.step));   /* enough rows to make MAX_CONTEXT forecast-step bars */
-    const r=await fetch(API_URL,{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({interval_minutes:FSTEP,steps:days*1440/FSTEP,candles:S.c.slice(-need)})});
-    const f=await r.json().catch(()=>({}));
-    if(!r.ok)throw new Error(f.error||'server answered '+r.status);
-    if(!f.times)throw new Error('Unexpected reply from the server.');
-    lastF=f;paths.forEach(s=>chart.removeSeries(s));
-    paths=(f.paths||[]).map(()=>ln('rgba(0,0,0,.2)'));layers();
-    renderF();fit();reveal();
-    const e=f.times.length-1;
-    $('#stats').innerHTML=[['Low',f.low[e]],['Mid',f.mid[e]],['High',f.high[e]]]
-      .map(([k,v])=>'<div><small>'+k+' at +'+days+(days>1?' days':' day')+'</small><b>'+Number(v).toFixed(S.dec)+'</b></div>').join('');
-    setMsg('Forecast ready.',0);
-  }catch(err){
-    setMsg(err instanceof TypeError?'Could not reach the forecast server. Start it with "python3 server.py" and open http://localhost:8000.':err.message,1);
-  }
-  b.disabled=false;
-};
 </script>
 </body>
 </html>

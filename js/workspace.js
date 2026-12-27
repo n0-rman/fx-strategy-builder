@@ -1,0 +1,315 @@
+/* WORKSPACE of both tools. The Forecaster asks for the live forecast and says what it says. The Backtester starts a run, follows it, and shows its
+   results in tabs and its trades on the chart. There is one chart for both: paint() gives it the prices and the overlays of the tool in front. */
+import {OFFLINE, about, api, html, lbl, remember, remembered, scrollBoxes, span, whole} from './common.js';
+import {bring, overlay, put} from './chart.js';
+import {adopt, prices, problem, ready, refuse, stamp, start} from './inputs.js';
+import * as show from './results.js';
+
+const MAX_CONTEXT = 1024;                            /* bars sent to the forecast server, at most */
+const TABS = {performance: 'Performance', trades: 'Trades', robustness: 'Robustness', breakdown: 'Breakdown', runs: 'Runs'};
+const shows = {};                                    /* the price file each tool shows; a tool that has none yet shows the other one's */
+const head = {forecaster: {title: 'No forecast yet', status: ''}, backtester: {title: 'No backtest yet', status: ''}};
+let live = null, asked = 0, waiting = false;         /* the forecast on screen; how often one was asked for, and whether one is on its way */
+let run = null, log = [], job = null;                /* the run on screen, the list of all runs, the id of the run in progress */
+let inputs = null;                                   /* the inputs the run belongs to; null when the page holds others */
+let tab = 'performance', wanted = {}, rows = null;   /* the open tab, the trade filters and the trades they leave */
+let chosen = null;                                   /* the trade shown with its levels */
+
+const wait = ms => new Promise(done => setTimeout(done, ms)), calm = matchMedia('(prefers-reduced-motion: reduce)');
+function say(who, text, title) {
+  head[who].status = text;
+  if (title) head[who].title = title;
+  if (who === tool) [$('#status').textContent, $('#title').textContent] = [head[who].status, head[who].title];
+}
+
+/* ---------- what the tool in front shows ---------- */
+function paint(animate) {
+  const file = shows[tool] || shows.forecaster || shows.backtester;
+  say(tool, head[tool].status);
+  $('#out').hidden = !file;
+  $('.ws').classList.toggle('has', !!file);
+  $('#print').hidden = !run;
+  $('#back').hidden = !file && !run && !job;
+  stale();
+  if (tool === 'forecaster') $('#said').innerHTML = live ? show.forecast(live, file.dec) : waiting ? '' : html`<p>${hint(file)}</p>`;
+  if (!file || view !== 'workspace') return;
+  if (!put(file)) return say(tool, 'The chart did not load. Reload the page.');
+  const past = tool === 'backtester' && chosen?.said;            /* what Kronos said at the chosen trade; otherwise the live forecast keeps its place */
+  if (tool === 'forecaster') overlay({forecast: live}, animate);
+  else overlay({trades: rows, chosen, forecast: past || (file === shows.forecaster ? live : null), quiet: !past});
+}
+const hint = file => !file ? 'Press "Edit inputs", load prices and run the forecast. It then appears here and in the chart.'
+  : file.step > FSTEP ? `It needs bars of ${span(FSTEP)} or finer. These prices have bars of ${span(file.step)}.`
+    : 'Choose how far ahead to look. The forecast then appears here and in the chart.';
+function stale() {
+  const other = run && inputs === null;
+  $('#old-forecast').hidden = !live || live.made === stamp('forecaster');
+  $('#old-run').hidden = !other && (inputs === null || inputs === stamp('backtester'));
+  $('#old-run').innerHTML = other ? 'The inputs page does not hold the settings of this run. <button class="link" data-adopt>Use the inputs of this run</button>'
+    : 'The inputs have changed since this run. <button class="link" data-run>Run again</button>';
+}
+const state = (word, text, more) => html`<h2 class="word">${word}</h2><p>${text}</p>${more}`;
+const verdict = content => { $('#verdict').innerHTML = html`<div class="stack">${content}</div>`; };
+
+/* ---------- Forecaster ---------- */
+/* POST /api/forecast  {interval_minutes, steps, candles: [{time (unix s), open, high, low, close, volume}, ...]}
+   returns             {times: [unix s], low: [], mid: [], high: [], paths: [[]]}   (10th, 50th and 90th percentile of the simulated closes) */
+async function forecast() {
+  const {c, step, title} = shows.forecaster, mine = ++asked, made = stamp('forecaster'), need = Math.ceil(MAX_CONTEXT * Math.max(FSTEP, step) / Math.max(1, step));
+  horizon();
+  if (step > FSTEP) return;
+  waiting = true;
+  say('forecaster', 'Working out the forecast ...', title);
+  try {
+    const f = await api('forecast', {interval_minutes: FSTEP, steps: $('#days').value * 1440 / FSTEP, candles: c.slice(-need)});
+    if (mine !== asked) return;
+    [live, waiting] = [{...f, step: FSTEP, from: {time: c.at(-1).time, value: c.at(-1).close}, made}, false];
+    say('forecaster', 'Forecast ready.');
+    if (tool === 'forecaster') paint(true);
+  } catch (e) {
+    if (mine !== asked) return;
+    waiting = false;
+    say('forecaster', (live ? 'No new forecast: ' : 'No forecast: ') + e.message);
+    if (!live) paint();
+  }
+}
+function horizon() {
+  $('#horizon').innerHTML = html`${[...$('#days').options].map(o => html`<button data-days="${o.value}" aria-pressed="${o.selected}">${o.text}</button>`)}`;
+}
+
+/* ---------- runs ---------- */
+let busy = false;
+async function launch() {
+  const mine = tool;
+  if (busy) return;
+  if (mine === 'backtester' && job) return refuse({message: 'A run is still going. Go back to the workspace to wait for it or to cancel it.'});
+  busy = $('#run').ariaBusy = true;
+  try {
+    const wish = await ready();
+    if (!wish) return;
+    const id = wish.body && (await api('jobs', wish.body)).id;       /* refused inputs are shown before the page changes */
+    if (mine === 'forecaster' && shows.forecaster !== draft.file) live = null;
+    shows[mine] = draft.file;
+    if (id) { say(mine, '', wish.title); inputs = stamp(mine); follow(id); }
+    if (!id) forecast();
+    go(mine + '/workspace');
+  } catch (e) {
+    refuse(e);
+    if (e.status === 409) attach();
+  } finally { busy = $('#run').ariaBusy = false; }
+}
+async function attach() {                            /* to a run that was started in another window */
+  const setup = await api('setup').catch(() => ({}));
+  if (setup.job && !job) resume(setup.job);
+}
+function resume(id) {
+  say('backtester', '', 'Run in progress');
+  follow(id);
+}
+async function follow(id) {
+  job = id;
+  [run, rows, chosen, wanted] = [null, null, null, {}];
+  say('backtester', 'Backtest running ...');
+  verdict(html`<h2 class="word">Backtest running</h2><p id="stage"></p><progress id="bar" aria-label="Progress"></progress><p id="left" class="mut"></p><button class="btn ghost" data-cancel>Cancel</button>`);
+  results();
+  caption();
+  paint();
+  let reply;
+  do {
+    try { reply = await api('jobs/' + id); } catch (e) {
+      reply = e.offline ? {state: 'running', lost: true} : {state: 'failed', error: e.message};
+    }
+    if (reply.state === 'running') { progress(reply); await wait(1000); }
+  } while (reply.state === 'running');
+  job = null;
+  $('#going').textContent = '';
+  if (reply.state === 'done') return openRun(reply.run);
+  say('backtester', '');
+  if (reply.state === 'cancelled') verdict(state('Cancelled', 'Nothing was added to the runs. The forecasts Kronos had finished are kept, so a new run starts further on.'));
+  else verdict(state('The run stopped', reply.error, reply.problems && html`<ul class="checks">${reply.problems.map(p => html`<li class="no"><b>fix</b><span>${problem(p)}</span></li>`)}</ul>`));
+  results();
+}
+function progress({stage, done, total, seconds_left: left, lost}) {
+  if (lost) { $('#left').textContent = OFFLINE + ' I keep trying.'; return; }
+  $('#stage').textContent = stage + (total ? `: ${whole(done)} of ${whole(total)}` : '');
+  if (total) Object.assign($('#bar'), {max: total, value: done}); else $('#bar').removeAttribute('value');
+  $('#left').textContent = left == null ? '' : about(left) + ' left for this step';
+  $('#going').textContent = total ? Math.floor(done / total * 100) + '%' : '';                    /* on the tab, for whoever is in the other tool */
+}
+async function openRun(id, old) {
+  let next, file;
+  try { next = await api('runs/' + id); } catch (e) {
+    if (!run) { verdict(state('This run cannot be shown', e.message)); results(); }
+    return say('backtester', run ? e.message : '');
+  }
+  if (old || !shows.backtester) file = await prices(next.spec.dataset, next.data.step).catch(e => { say('backtester', 'The prices of this run cannot be shown. ' + e.message); return null; });
+  [run, chosen, wanted, tab] = [next, null, {}, 'performance'];
+  if (file !== undefined) shows.backtester = file;
+  if (file) file.title ??= `${run.data.symbol} ${lbl(file.step)}`;
+  rows = shows.backtester && run.trades;             /* without its prices there is nothing to draw the trades on */
+  if (old) inputs = null;
+  remember('fx_run', id);
+  log = await api('runs').catch(() => log);
+  say('backtester', old ? head.backtester.status : 'Backtest finished.', show.title(run));
+  verdict(show.verdict(run));
+  results();
+  caption();
+  paint();
+}
+
+/* ---------- results in tabs ---------- */
+function results() {
+  const names = Object.keys(TABS).filter(name => run || name === 'runs');
+  $('#results').hidden = !!job || !run && !log.length;
+  if (!names.includes(tab)) tab = names[0];
+  $('#results').innerHTML = html`<div class="tabs" role="tablist" aria-label="Results">${names.map(name =>
+    html`<button role="tab" id="t-${name}" aria-controls="panel" data-tab="${name}">${TABS[name]}</button>`)}</div><div id="panel" role="tabpanel" class="stack"></div>`;
+  open(tab);
+}
+function open(name) {
+  tab = name;
+  $$('.tabs button').forEach(b => {
+    const on = b.dataset.tab === name;
+    b.ariaSelected = on;
+    b.tabIndex = on ? 0 : -1;
+    if (on) b.parentElement.scrollLeft = b.offsetLeft - (b.parentElement.clientWidth - b.offsetWidth) / 2;     /* on a phone the strip is wider than the screen */
+  });
+  $('#panel').setAttribute('aria-labelledby', 't-' + name);
+  $('#panel').innerHTML = {performance: show.performance, trades: show.trades, robustness: show.robustness, breakdown: () => show.breakdown(run, log), runs: () => show.runs(log, run?.id)}[name](run);
+  if (name === 'performance' && run.trades.length) show.follow($('#panel .plot'), run.curve.day, show.saysAccount(run));
+  if (name === 'trades' && run.trades.length) {
+    $$('[data-filter]').forEach(s => { s.value = wanted[s.dataset.filter] || ''; });
+    list();
+  }
+  scrollBoxes();
+}
+function list() {                                    /* the trades that pass the filters, and their figures */
+  const left = show.filtered(run, wanted);
+  $('#hunch').hidden = left.length === run.trades.length;
+  $('#picked').innerHTML = show.picked(run, left);
+  $('#list').innerHTML = show.list(run, left);
+  mark();
+  scrollBoxes();
+}
+async function compare() {
+  const ids = $$('#log input:checked').map(b => b.value);
+  try {
+    const reply = await api('compare', {runs: ids});
+    $('#compared').innerHTML = show.comparison(reply, log);
+    show.follow($('#compared .plot'), reply.day, show.saysCompared(reply));
+    scrollBoxes();
+    $('#compared .plot').focus();
+  } catch (e) { $('#compared').innerHTML = html`<p class="bad" role="alert">${e.message}</p>`; }
+}
+
+/* ---------- one trade: its levels, and what Kronos said at the moment of the decision ---------- */
+async function choose(n) {
+  if (!rows) return say('backtester', 'The prices of this run cannot be shown, so its trades cannot either.');
+  const trade = run.trades.find(t => t.n === n), mine = run, {c} = shows.backtester, step = run.spec.step;
+  const close = end => c.findLast(b => b.time < end)?.close;                                      /* of the last bar that was over at that moment */
+  chosen = trade;
+  caption();
+  mark();
+  paint();
+  bring();
+  $('#out').scrollIntoView({block: 'nearest', behavior: calm.matches ? 'auto' : 'smooth'});
+  if (!trade.forecast || trade.said) return;
+  const f = await api(`runs/${run.id}/forecast/${n}`).catch(() => null), end = f?.times.at(-1) + step;
+  if (run !== mine) return;
+  Object.assign(trade, f ? {said: {...f, step: step / 60, from: {time: f.signal, value: close(f.signal + step)}}, then: end <= c.at(-1).time + shows.backtester.step * 60 ? close(end) : null} : {forecast: null, lost: true});
+  if (chosen !== trade) return;
+  caption();
+  paint();
+}
+function caption() {
+  $('#trade').innerHTML = !run?.trades.length || !rows ? '' : chosen ? show.trade(run, chosen) : show.hint(run);
+}
+function step(by) {                                  /* to the next trade of the list, or back from the trade to all of them */
+  if (by) return choose(rows.at((rows.indexOf(chosen) + by) % rows.length).n).then(() => $(`#trade [data-go="${by}"]`)?.focus({preventScroll: true}));
+  const {n} = chosen;
+  chosen = null;
+  caption();
+  mark(n);
+  paint();
+  $(`#trades [data-trade="${n}"]`)?.focus({preventScroll: true});
+}
+function mark(n = chosen?.n) {                       /* one row is the tab stop: the chosen one, else the first */
+  const all = $$('#trades tbody tr'), stop = all.find(r => +r.dataset.trade === n) || all[0];
+  all.forEach(r => { r.tabIndex = r === stop ? 0 : -1; r.ariaCurrent = chosen && +r.dataset.trade === chosen.n ? 'true' : null; });
+}
+
+/* ---------- report ---------- */
+const PAGE = 271 * 96 / 25.4;                        /* px: A4 without its margins, and 2 mm to spare */
+let name = '';
+addEventListener('beforeprint', () => {              /* the largest type with which everything fits on the page */
+  if (!run || tool !== 'backtester') return;
+  const root = document.documentElement, sheet = $('#report');
+  sheet.innerHTML = show.report(run);
+  sheet.className = 'measure';
+  let size = 11;
+  do root.style.fontSize = (size -= .25) + 'px'; while (sheet.offsetHeight > PAGE && size > 5);
+  root.style.fontSize = '';
+  root.style.setProperty('--print', size + 'px');
+  sheet.className = '';
+  [name, document.title] = [document.title, show.title(run) + ' ' + run.id];
+});
+addEventListener('afterprint', () => { if (name) [$('#report').innerHTML, document.title, name] = ['', name, '']; });
+
+/* ---------- controls ---------- */
+addEventListener('view', () => { paint(); scrollBoxes(); });
+addEventListener('trade', e => choose(e.detail));
+$('#run').onclick = launch;
+$('#edit').onclick = () => go(tool + '/inputs');
+$('#back').onclick = () => go(tool + '/workspace');
+$('#print').onclick = () => print();
+$('#horizon').onclick = e => {                       /* another horizon for the prices on the chart */
+  if (!e.target.dataset.days) return;
+  $('#days').value = e.target.dataset.days;
+  shows.forecaster ??= shows.backtester;
+  if (shows.forecaster) forecast().then(() => $(`#horizon [data-days="${$('#days').value}"]`).focus({preventScroll: true})); else horizon();
+};
+$('[data-view=workspace]').addEventListener('click', e => {
+  const on = name => e.target.closest(`[data-${name}]`), hit = name => on(name)?.dataset[name];
+  if (on('run')) launch();
+  if (on('adopt')) adopt(run).then(() => { inputs = stamp('backtester'); go('backtester/inputs'); }, e => say('backtester', e.message));
+  if (on('cancel')) { on('cancel').textContent = 'Cancelling ...'; api(`jobs/${job}/cancel`, {}).catch(e => say('backtester', e.message)); }
+  if (on('tab')) open(hit('tab'));
+  if (on('open')) openRun(hit('open'), true).then(() => { scrollTo(0, 0); $('#title').focus(); });
+  if (on('trade')) choose(+hit('trade'));
+  if (on('go')) step(+hit('go'));
+  if (e.target.id === 'compare') compare();
+  if (hit('unlock') === 'ask') {
+    $('#unlock').innerHTML = html`<p class="bad">Open the holdout now? There is no way back.</p><div class="row"><button class="btn" data-unlock="yes">Open it</button><button class="btn ghost" data-unlock="no">Keep it locked</button></div>`;
+    $('#unlock [data-unlock=no]').focus();
+  }
+  if (hit('unlock') === 'no') { open('robustness'); $('[data-unlock]').focus(); }
+  if (hit('unlock') === 'yes') api('jobs', {kind: 'holdout', run: run.id}).then(reply => follow(reply.id), e => { $('#unlock').innerHTML = html`<p class="bad" role="alert">${e.message}</p>`; });
+});
+$('[data-view=workspace]').addEventListener('change', e => {
+  if (e.target.dataset.filter) { wanted[e.target.dataset.filter] = e.target.value; list(); rows = shows.backtester && show.filtered(run, wanted); caption(); paint(); }
+  if (e.target.closest('#log')) { const n = $$('#log input:checked').length; $('#compare').disabled = n < 2 || n > show.STROKES.length; }
+});
+$('[data-view=workspace]').addEventListener('keydown', e => {
+  const row = e.target.closest('#trades tbody tr'), stop = row || e.target.closest('[role=tab]');
+  if (e.key === 'Escape' && chosen) return step(0);
+  if (row && e.key === 'Enter') return choose(+row.dataset.trade);
+  if (!stop) return;
+  const [less, more] = row ? ['ArrowUp', 'ArrowDown'] : ['ArrowLeft', 'ArrowRight'];
+  const to = {[less]: stop.previousElementSibling, [more]: stop.nextElementSibling, Home: stop.parentElement.firstElementChild, End: stop.parentElement.lastElementChild}[e.key];
+  if (!to) return;
+  e.preventDefault();
+  if (row) { row.tabIndex = -1; to.tabIndex = 0; } else open(to.dataset.tab);
+  to.focus();
+});
+$('[data-view=inputs]').addEventListener('keydown', e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) launch(); });
+$('#keys').textContent = /Mac|iP/.test(navigator.platform) ? '⌘ Enter' : 'Ctrl Enter';
+
+verdict(html`<p>Press "Edit inputs", choose a strategy and run the backtest. Its trades then appear in the chart, its results here.</p>`);
+horizon();
+paint();
+const setup = await start();
+log = await api('runs').catch(() => []);
+results();
+if (draft.file && !shows.forecaster) { shows.forecaster = draft.file; say('forecaster', '', draft.file.title); paint(); }     /* the page was reloaded */
+if (setup?.job) resume(setup.job);
+else if (log.some(r => r.id === remembered('fx_run'))) openRun(remembered('fx_run'), true);

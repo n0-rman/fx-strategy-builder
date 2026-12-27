@@ -1,0 +1,274 @@
+/* Results as HTML: the live forecast, a finished run with its tabs and curves, one trade, the printed page. Nothing here asks the server or changes anything. */
+import {NONE, change, count, day, fall, html, inR, lbl, num, period, share, signed, span, table, when, whole} from './common.js';
+
+const mean = list => list.reduce((a, b) => a + b, 0) / list.length;
+const middle = list => list.length ? [...list].sort((a, b) => a - b)[list.length >> 1] : null;
+export const title = run => `${run.data.symbol} ${lbl(run.spec.step / 60)}, ${run.strategy.name}`;
+
+/* ---------- the live forecast ---------- */
+/* How good these forecasts are was measured on 27 December 2026: 618 forecasts for EURUSD on half-hour bars, July 2024 to December 2026, 100 bars of history. */
+const weekday = t => new Date(t * 1000).toUTCString().slice(0, 3) + when(t).slice(10);
+export function forecast(f, dec) {
+  const end = f.times.length - 1, a_day = 1440 / f.step, days = f.times.length / a_day, price = v => v.toFixed(dec);
+  const steps = days > 1 ? Array.from({length: days}, (_, i) => (i + 1) * a_day) : [1, 2, 3, 4].map(q => q * a_day / 4);
+  return html`<h2 class="word">${price(f.low[end])} to ${price(f.high[end])}</h2>
+    <p>8 of 10 simulated prices are in this range after ${span(days * 1440)}. The middle is ${price(f.mid[end])}, ${change(f.mid[end] / f.from.value - 1, 2)} from the last price.</p>
+    <ul class="checks"><li class="no"><b>fail</b><span>On EURUSD the direction was right 47 to 53% of the time. A coin does as well.</span></li>
+      <li class="no"><b>fail</b><span>After one day the price was inside the range 31% of the time. It should be about 73%.</span></li>
+      <li><b>note</b><span>Measured on 618 forecasts from July 2024 to December 2026, after the training of the model ended.</span></li></ul>
+    ${table('On the way there, on the clock of your file', ['', 'Low', 'Middle', 'High'], steps.map(n => [weekday(f.times[n - 1] + f.step * 60), price(f.low[n - 1]), price(f.mid[n - 1]), price(f.high[n - 1])]), {cls: 'slim'})}`;
+}
+
+/* ---------- verdict ---------- */
+const FIGURES = [                                    /* label, value, key of the reason when there is no value */
+  ['Trades', f => whole(f.trades)],
+  ['Win rate', f => share(f.win_rate), 'win_rate'],
+  ['Average win', f => inR(f.avg_win_r), 'avg_win_r'],
+  ['Average loss', f => inR(f.avg_loss_r), 'avg_loss_r'],
+  ['Average per trade', f => inR(f.expectancy_r), 'expectancy_r'],
+  ['95% range of that average', f => f.expectancy_low == null ? NONE : html`${signed(f.expectancy_low)}<small>to ${inR(f.expectancy_high)}</small>`],
+  ['Profit factor', f => num(f.profit_factor), 'profit_factor'],
+  ['Sum of all trades', f => inR(f.total_r)],
+  ['Profit in money', f => signed(f.money)],
+  ['Growth of the account', f => change(f.growth)],
+  ['Deepest drawdown', f => fall(f.max_drawdown), 'max_drawdown'],
+  ['Longest drawdown', f => f.drawdown_days == null ? NONE : html`${count(f.drawdown_days, 'day')}${f.recovered === false && html`<small>not over</small>`}`],
+  ['Longest losing streak', f => f.losing_streak == null ? NONE : html`${f.losing_streak}${f.streak_low != null && html`<small>normal: ${f.streak_low} to ${f.streak_high}</small>`}`],
+  ['Sharpe ratio', f => f.sharpe == null ? NONE : html`${num(f.sharpe)}${f.sharpe_margin != null && html`<small>± ${num(f.sharpe_margin)}</small>`}`, 'sharpe'],
+  ['Sortino ratio', f => num(f.sortino), 'sortino'],
+  ['Calmar ratio', f => num(f.calmar), 'calmar'],
+  ['Trades a year', f => whole(f.per_year)],
+  ['Years', f => num(f.years, 1)],
+];
+const basis = run => run.basis === 'unseen' ? 'on dates the settings were not chosen on' : 'on all dates, because the file is too short to keep some unseen';
+
+function figures(run, rows, caption) {
+  const {net, gross} = run.figures;
+  return table(caption, ['', 'Net', 'Gross'], rows.map(([label, show, key]) =>
+    [key && net[key] == null && run.why?.[key] ? html`${label}<small>${run.why[key]}</small>` : label, show(net), show(gross)]));
+}
+const pickFigures = (...labels) => FIGURES.filter(([label]) => labels.includes(label));
+
+const checks = (run, reasons = run.verdict.reasons) => html`<ul class="checks">${reasons.map(r => html`<li class="${r.ok === false ? 'no' : ''}"><b>${r.ok ? 'pass' : r.ok === false ? 'fail' : 'n/a'}</b><span>${r.text}</span></li>`)}${
+  run.warnings.map(w => html`<li><b>note</b><span>${w}</span></li>`)}</ul>`;
+
+const skipped = run => Object.entries(run.counts.skipped).map(([reason, times]) => [`Signal not traded: ${reason}`, whole(times)]);
+const funnel = run => html`${run.funnel.map(f => table(`${f.rule}: how often each part was true`, ['Part', 'Bars'], [...f.parts.map(p => [p.text, whole(p.true)]), ['All parts together', whole(f.fired)]]))}${
+  skipped(run).length > 0 && table('Signals that did not become trades', ['', 'Times'], skipped(run))}`;
+
+export function verdict(run) {
+  const {trades} = run.figures.net;
+  if (!trades) return html`<div class="two"><div class="stack"><h2 class="word">No trades</h2><p>${run.verdict.text}</p>${checks(run, [])}</div><div class="stack">${funnel(run)}</div></div>`;
+  return html`<div class="two"><div class="stack"><h2 class="word">${run.verdict.word}</h2>
+    ${run.kind === 'holdout' && html`<p class="bad">Holdout: ${period(run.holdout.first, run.holdout.last)}, seen once.</p>`}
+    <p>${run.verdict.text}</p>${checks(run)}</div>
+    <div class="stack">${figures(run, pickFigures('Average per trade', 'Profit factor', 'Growth of the account', 'Deepest drawdown', 'Sharpe ratio'), `${count(trades, 'trade')} ${basis(run)}. Net is after costs.`)}${trades < 100 && funnel(run)}</div></div>`;
+}
+
+/* ---------- curves ---------- */
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+export const STROKES = ['', 'dash', 'thin', 'dot', 'thin dash', 'thin dot'];                       /* lines are told apart by weight and dashes, not by colour */
+export const key = stroke => html`<svg class="key" viewBox="0 0 24 6" aria-hidden="true"><path class="${stroke}" d="M0 3H24"/></svg>`;
+
+function ticks(low, high) {                          /* round numbers from below the lowest to above the highest value */
+  const rough = (high - low || Math.abs(high) || 1) / 4, power = 10 ** Math.floor(Math.log10(rough)), step = [1, 2, 5, 10].find(m => m * power >= rough) * power;
+  const from = Math.floor(low / step), to = Math.max(from + 1, Math.ceil(high / step));
+  return Array.from({length: to - from + 1}, (_, i) => +((from + i) * step).toPrecision(12));
+}
+function dayMarks(days) {                            /* first days of a month, quarter or year: whatever gives at most six labels */
+  const firsts = days.map((d, i) => i && d.slice(0, 7) !== days[i - 1].slice(0, 7) ? i : 0).filter(Boolean), month = i => days[i].slice(5, 7) - 1;
+  const every = [1, 3, 6, 12].find(m => firsts.filter(i => month(i) % m === 0).length <= 6) || 12;
+  return firsts.filter(i => month(i) % every === 0).map(i => [i, month(i) ? MONTHS[month(i)] : days[i].slice(0, 4)]);
+}
+/* Curves over days, one box and one scale per kind of value. The lines stretch with their box, the labels are ordinary text beside it. */
+export function plot(label, days, boxes, say) {
+  const last = days.length - 1 || 1, x = i => +(i / last * 100).toFixed(2);
+  return html`<div class="plot" role="slider" tabindex="0" aria-label="${label}" aria-valuemin="0" aria-valuemax="${last}"><p class="now"><span>${days.at(-1)}</span>${say(days.length - 1)}</p>${boxes.map(({cls, lines, format}) => {
+    const all = lines.flatMap(l => l.values), marks = ticks(Math.min(...all), Math.max(...all)), top = marks.at(-1), y = v => +((top - v) / (top - marks[0]) * 100).toFixed(2);
+    return html`<div class="pic ${cls}"><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path class="rule" d="${marks.map(m => `M0 ${y(m)}H100`).join('')}"/>${lines.map(l =>
+      html`<path class="${l.stroke}" d="M${l.values.map((v, i) => x(i) + ' ' + y(v)).join('L')}${l.stroke === 'fill' ? `L100 ${y(0)}L0 ${y(0)}Z` : ''}"/>`)}</svg>${marks.map(m => html`<span style="top:${y(m)}%">${format(m)}</span>`)}</div>`;
+  })}<div class="days">${dayMarks(days).map(([i, text]) => html`<span style="left:${x(i)}%">${text}</span>`)}</div><i class="hair" hidden></i></div>`;
+}
+/* Reads the curves out at the pointer or, with the arrow keys, day by day. */
+export function follow(plot, days, say) {
+  const last = days.length - 1, hair = plot.querySelector('.hair'), now = plot.querySelector('.now');
+  let at = last;
+  const show = (i, pointing = true) => {
+    at = Math.min(last, Math.max(0, i));
+    hair.hidden = !pointing;
+    hair.style.left = `calc((100% - 7ch) * ${at / last})`;
+    now.innerHTML = html`<span>${days[at]}</span>${say(at)}`;
+    plot.ariaValueNow = at;
+    plot.ariaValueText = now.textContent;
+  };
+  plot.onpointermove = plot.onpointerdown = e => { const box = plot.querySelector('.pic').getBoundingClientRect(); show(Math.round((e.clientX - box.left) / box.width * last)); };
+  plot.onpointerleave = plot.onblur = () => show(last, false);
+  plot.onkeydown = e => {
+    const to = {ArrowLeft: at - 1, ArrowRight: at + 1, PageUp: at - 20, PageDown: at + 20, Home: 0, End: last}[e.key];
+    if (to !== undefined) { e.preventDefault(); show(to); }
+  };
+  show(last, false);
+}
+const account = run => plot('Account by day', run.curve.day, [
+  {cls: 'high', format: whole, lines: [{values: run.curve.gross, stroke: 'thin'}, {values: run.curve.net, stroke: ''}]},
+  {cls: 'low', format: v => num(v, 0) + '%', lines: [{values: run.curve.drawdown.map(v => -Math.abs(v) * 100), stroke: 'fill'}]}], saysAccount(run));
+
+/* ---------- one trade, under the chart ---------- */
+const places = run => Math.max(1, Math.round(1 - Math.log10(run.spec.costs.pip)));       /* decimals of a price: a tenth of a pip */
+export const hint = run => html`<p class="small mut">${count(run.trades.length, 'trade')} are marked in the chart. Choose one there, or in the list under Trades, to see what the rule saw at that moment.</p>`;
+export function trade(run, t) {
+  const price = v => v.toFixed(places(run)), f = t.said, end = f && f.times.length - 1, cell = (label, value) => html`<div><dt>${label}</dt><dd>${value}</dd></div>`;
+  const where = f && (t.then > f.high[end] ? 'above' : t.then < f.low[end] ? 'below' : 'inside');
+  return html`<div class="row"><h3>Trade ${t.n}</h3><p>${t.side > 0 ? 'Long' : 'Short'}, ${EXITS[t.reason] || t.reason}, ${inR(t.r)}</p>
+      <span class="seg end"><button data-go="-1">Previous</button><button data-go="1">Next</button><button data-go="0">Close</button></span></div>
+    <dl class="cells">${cell('Signal', when(t.signal))}${cell('Entry', price(t.entry))}${cell('Stop', price(t.stop))}${t.target != null && cell('Target', price(t.target))}${cell('Exit', price(t.exit))}</dl>
+    <p class="small">${f ? html`At the signal Kronos expected ${price(f.low[end])} to ${price(f.high[end])} after ${span(f.times.length * f.step)}, middle ${price(f.mid[end])}.${t.then != null && ` It was ${price(t.then)}, ${where} the range.`}`
+      : t.forecast ? 'Looking up the forecast of that moment ...' : t.lost ? 'The forecast of that moment is not stored any more.' : 'The rule did not ask Kronos.'}</p>`;
+}
+
+/* ---------- tabs ---------- */
+const costs = ({costs: c}, caption) => table(caption, ['', 'Money'], [...['spread', 'slippage', 'commission', 'funding', 'total'].map(k => [k[0].toUpperCase() + k.slice(1), signed(-c[k])]), ['Per trade', c.in_r == null ? NONE : inR(-c.in_r)]]);
+
+export function performance(run) {
+  const n = run.counts;
+  if (!run.trades.length) return html`<p>There are no trades, so there is nothing to measure. The verdict shows how often each part of the rule was true.</p>`;
+  return html`<p class="small mut">The account by day, open trades included. Below it the drawdown: how far the account is under its highest point so far.</p>${account(run)}
+    <div class="sets">
+      <div>${figures(run, FIGURES, html`<b>All figures</b>${count(run.trades.length, 'trade')} ${basis(run)}. Net is after costs. 1 R is the money at risk in a trade.`)}</div>
+      <div class="stack">${costs(run, html`<b>What the costs took</b>`)}
+      ${table(html`<b>Worth knowing</b>`, ['', ''], [['Time with an open trade', share(n.in_market, 0)], ['Trades made smaller by the leverage limit', whole(n.capped)], [html`Stop and target in the same bar<small>Counted as stop: nobody knows which came first.</small>`, whole(n.both)],
+        ...skipped(run)])}</div></div>`;
+}
+
+const FILTERS = [['side', 'Side', v => v > 0 ? 'Long' : 'Short'], ['session', 'Session'], ['weekday', 'Weekday'], ['volatility', 'Volatility'], ['reason', 'Exit', v => EXITS[v] || v]];
+const EXITS = {stop: 'Stop', gap: 'Gap past the stop', target: 'Target', signal: 'Exit rule', end: 'End of the data'};
+const ORDER = ['Rollover', 'Asia', 'London', 'Overlap', 'New York', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Low', 'Normal', 'High'];
+
+export function trades(run) {
+  if (!run.trades.length) return html`<p>No trades to list.</p>`;
+  const options = key => [...new Set(run.trades.map(t => t[key]))].sort((a, b) => ORDER.indexOf(a) - ORDER.indexOf(b));
+  return html`<div class="filters">${FILTERS.map(([key, label, name = v => v]) => html`<label>${label}<select data-filter="${key}"><option value="">All</option>${options(key).map(v => html`<option value="${v}">${name(v)}</option>`)}</select></label>`)}</div>
+    <p class="notice" id="hunch" role="status" hidden>A filter found by looking at these trades is a new idea, not a result. Write it into the strategy and test it on dates you have not looked at.</p>
+    <div id="picked"></div><div id="list"></div>`;
+}
+export const filtered = (run, wanted) => run.trades.filter(t => Object.entries(wanted).every(([key, v]) => !v || String(t[key]) === v));
+
+function summary(list) {                             /* below 30 trades, 10 winners or 10 losers an average says nothing */
+  const r = list.map(t => t.r), won = r.filter(x => x > 0), lost = r.filter(x => x <= 0), sum = list => list.reduce((a, b) => a + b, 0), enough = r.length >= 30 && won.length >= 10 && lost.length >= 10;
+  const rough = enough && 1.96 * Math.sqrt(sum(r.map(x => (x - mean(r)) ** 2)) / (r.length - 1) / r.length);
+  return {trades: r.length, win_rate: r.length ? won.length / r.length : null, total_r: sum(r), avg_win_r: enough ? mean(won) : null, avg_loss_r: enough ? mean(lost) : null, expectancy_r: enough ? mean(r) : null,
+    expectancy_low: enough ? mean(r) - rough : null, expectancy_high: enough ? mean(r) + rough : null, profit_factor: enough ? sum(won) / -sum(lost) : null};
+}
+export function picked(run, list) {
+  const shown = pickFigures('Trades', 'Win rate', 'Average win', 'Average loss', 'Average per trade', '95% range of that average', 'Profit factor', 'Sum of all trades');
+  const sets = [['All trades', summary(run.trades)], ...list.length < run.trades.length ? [['Selection', summary(list)]] : []];
+  return table('Net figures', ['', ...shown.map(([label]) => label)], sets.map(([label, f]) => [label, ...shown.map(([, show]) => show(f))]),
+    {note: sets.at(-1)[1].expectancy_r == null && 'Averages need 30 trades with at least 10 winners and 10 losers.'});
+}
+export function list(run, rows) {
+  const at = places(run);
+  return html`<div class="scroll tall"><table class="data" role="grid" id="trades"><caption><span>${count(rows.length, 'trade')}. Choose one to see it in the chart (keys: up, down, Enter, Esc).</span></caption>
+    <thead><tr><th scope="col">Entry</th><th scope="col">Net R</th><th scope="col" class="l">Side</th><th scope="col" class="l">Exit</th><th scope="col">Net money</th><th scope="col">Gross R</th><th scope="col">In</th><th scope="col">Out</th><th scope="col">Bars</th><th scope="col">Worst R</th><th scope="col">Best R</th></tr></thead>
+    <tbody>${rows.map((t, i) => html`<tr tabindex="${i ? -1 : 0}" data-trade="${t.n}"><th scope="row">${when(t.entry_time)}</th><td>${signed(t.r)}</td><td class="l">${t.side > 0 ? 'Long' : 'Short'}</td><td class="l">${EXITS[t.reason] || t.reason}</td><td>${signed(t.net)}</td><td>${signed(t.gross / t.risk)}</td><td>${num(t.entry, at)}</td><td>${num(t.exit, at)}</td><td>${t.bars}</td><td>${signed(t.mae)}</td><td>${signed(t.mfe)}</td></tr>`)}</tbody></table></div>`;
+}
+
+const settings = (params, names) => params ? names.map(name => params[name]).join(', ') : NONE;
+function windows(run) {
+  const w = run.windows, names = Object.keys(run.strategy.params);
+  return table(names.length ? `Settings (${names.join(', ')}) were chosen on the bars before each window` : 'The file, cut into windows', ['Window', names.length ? 'Settings' : '', 'Trades', 'Average', 'Sum'],
+    w.list.map(x => [html`${period(...x.test)}${x.note && html`<small>${x.note}</small>`}`, names.length ? settings(x.params, names) : '', whole(x.trades), inR(x.expectancy_r), inR(x.total_r)]), {note: w.note});
+}
+function heatmap(h) {
+  if (!h) return html`<p class="mut">There is no map: the strategy has nothing to vary, or too few trades.</p>`;
+  const best = Math.max(...h.cells.flat().map(c => c.expectancy_r ?? 0)), greys = ['#ececec', '#d9d9d9', '#c4c4c4', '#a3a3a3'], rows = h.y?.values ?? [''], others = Object.entries(h.others || {});
+  const shade = v => v > 0 ? greys[Math.min(3, Math.floor(v / best * 4))] : '#fff';
+  return html`<div class="scroll"><table class="data heat"><caption><span>Average R per trade, and below it the number of trades. Darker is better, white earned nothing${h.best && ', the outlined cell is the best'}. Bars from ${period(h.first, h.last)} only${others.length > 0 && html`, with ${others.map(([k, v]) => `${k} = ${v}`).join(', ')}`}.</span></caption>
+    <thead><tr><th></th><th scope="colgroup" class="l" colspan="${h.x.values.length}">${h.x.name}</th></tr><tr><th scope="col">${h.y?.name}</th>${h.x.values.map(v => html`<th scope="col">${v}</th>`)}</tr></thead><tbody>${h.cells.map((row, i) => html`<tr><th scope="row">${rows[i]}</th>${row.map((c, j) =>
+    html`<td style="background:${shade(c.expectancy_r)}" class="${h.best?.[0] === i && h.best[1] === j ? 'best' : ''}">${signed(c.expectancy_r)}<small>${whole(c.trades)}</small></td>`)}</tr>`)}</tbody></table></div><p class="${h.state === 'isolated' ? 'bad' : ''}">${h.note}</p>`;
+}
+function monteCarlo(m) {
+  if (!m) return html`<p class="mut">Too few trades to draw from.</p>`;
+  const r = m.ruin;
+  return html`${table(`Deepest drawdown in ${whole(m.runs)} runs made from these ${whole(m.trades)} trades`, ['Share of runs that stay above', 'Random draw', 'New order'], Object.keys(m.drawdown).map(q => [q + '%', fall(m.drawdown[q]), fall(m.reshuffled[q])]))}
+    ${table(`Chance of falling ${share(r.loss, 0)} below the start within ${whole(r.trades)} trades`, ['', 'Chance'], [['If the measured average is real', share(r.measured)], ['If the strategy has no edge', share(r.no_edge)]], {note: m.note})}`;
+}
+function alternatives(run) {
+  const net = run.figures.net, {random, without_kronos: plain, buy_hold: hold} = run.baselines, s = run.stress;
+  const says = [
+    s.edge_over_costs != null && `Before costs the strategy earns ${num(s.edge_over_costs, 1)} times what the costs take. It needs more than 1.`,
+    random && `It did better than ${share(random.better_than)} of ${whole(random.runs)} runs with random entries. 95% is the bar.`,
+    plain && `Kronos picked these trades out of ${whole(plain.trades)}. Its pick did better than ${share(plain.better_than)} of random picks.`];
+  return html`${table('The same dates, traded differently', ['', 'Trades', 'Average', 'Growth', 'Drawdown'], [
+    ['This strategy', whole(net.trades), inR(net.expectancy_r), change(net.growth), fall(net.max_drawdown)],
+    [`At ${s.factor === 2 ? 'twice' : s.factor + ' times'} the costs`, whole(s.trades), inR(s.expectancy_r), change(s.growth), ''],
+    ['Random entries', random && whole(net.trades), inR(random?.expectancy_r), '', ''],
+    ...run.strategy.uses_kronos ? [['Without Kronos', whole(plain?.trades), inR(plain?.expectancy_r), '', '']] : [],
+    ['Buy and hold', '', '', change(hold.growth), fall(hold.max_drawdown)]])}${says.filter(Boolean).map(text => html`<p>${text}</p>`)}`;
+}
+const deflated = d => d ? html`<p class="word">${share(d.value, 0)}</p><p>is the chance that this Sharpe ratio is better than luck, after ${count(d.attempts, 'attempt')} on these dates. 95% is the bar. ${d.note}</p>` : html`<p class="mut">Needs more days with trades.</p>`;
+
+function holdout(run) {
+  const h = run.holdout;
+  if (h.state === 'none') return html`<p class="mut">${h.note || 'The file is too short to keep dates back.'}</p>`;
+  return html`<p>${period(h.first, h.last)}. ${h.note}</p>${h.state === 'locked' ? html`<div id="unlock" class="stack"><p class="bad">This works once. After you have seen these dates they cannot prove anything again, not for this strategy and not for the next one.</p>
+      <button class="btn ghost" data-unlock="ask">Unlock the holdout</button></div>`
+    : h.run && h.run !== run.id && html`<button class="btn ghost" data-open="${h.run}">Open its result</button>`}`;
+}
+export function robustness(run) {
+  const part = (heading, about, content, cls = '') => html`<section class="stack ${cls}"><h3>${heading}</h3>${about && html`<p class="small">${about}</p>`}${content}</section>`;
+  return html`<div class="sets">
+    ${part('Windows', 'A setting that only fits the past fails on the next months. So each window is traded with settings chosen before it.', windows(run))}
+    ${part('Neighbouring settings', 'A real effect also works with slightly different settings. A single dark cell is luck.', heatmap(run.heatmap))}
+    ${part('Bad luck', 'The same trades could have come in a worse order. This shows how deep the account may fall.', monteCarlo(run.monte_carlo))}
+    ${part('Simple alternatives', 'A strategy has to beat what costs no thought.', alternatives(run))}
+    ${part('Deflated Sharpe ratio', 'The more versions you try, the better the best one looks by chance.', deflated(run.deflated))}
+    ${part('Holdout', '', holdout(run))}</div>`;
+}
+
+export function breakdown(run, log) {
+  if (!run.trades.length) return html`<p>No trades to break down.</p>`;
+  const few = (row, n) => Object.assign(row, {cls: n < 30 ? 'few' : ''}), row = b => few([b.label, whole(b.trades), share(b.win_rate, 0), inR(b.expectancy_r), inR(b.total_r)], b.trades), won = run.trades.filter(t => t.r > 0), lost = run.trades.filter(t => t.r <= 0);
+  const assets = [run, ...log.filter(r => r.kind === 'study' && r.name === run.strategy.name && r.symbol !== run.data.symbol)].filter((r, i, all) => i === all.findIndex(x => (x.symbol || x.data.symbol) === (r.symbol || r.data.symbol)));
+  return html`<p class="small mut">Grey rows have fewer than 30 trades: too few to say anything. Differences between rows are normal even when nothing is behind them.</p><div class="sets">
+    ${run.breakdowns.map(b => html`<div>${table(html`<b>${b.name}</b>`, ['', 'Trades', 'Won', 'Average', 'Sum'], b.rows.map(row), {note: b.note})}</div>`)}
+    <div>${table(html`<b>How far trades moved before they closed</b>Median, in R`, ['', 'Against you', 'For you'], [['Winners', inR(middle(won.map(t => t.mae))), inR(middle(won.map(t => t.mfe)))], ['Losers', inR(middle(lost.map(t => t.mae))), inR(middle(lost.map(t => t.mfe)))]], {note: 'Losers that were far ahead first may need another exit. Winners that never went against you may allow a closer stop.'})}</div>
+    ${run.features.length > 0 && html`<div>${table(html`<b>Did anything known at the entry go with better trades?</b>Average R in the lowest, middle and highest third`, ['', 'Low', 'Middle', 'High', 'Correlation', 'By chance'], run.features.map(f => [f.name, signed(f.low), signed(f.middle), signed(f.high), signed(f.correlation), share(f.chance, 0)]), {note: '"By chance" is how often luck alone gives a correlation this strong. Below 5% is worth a new test.'})}</div>`}
+    <div>${table(html`<b>The same strategy on other pairs</b>Latest run of each`, ['', 'Trades', 'Average', 'Growth'], assets.map(r => r.data ? [r.data.symbol, whole(r.figures.net.trades), inR(r.figures.net.expectancy_r), change(r.figures.net.growth)] : [r.symbol, whole(r.trades), inR(r.expectancy_r), change(r.growth)]),
+      {note: assets.length < 2 && 'Run it on the prices of another pair to compare.'})}</div></div>`;
+}
+
+export function runs(log, current) {
+  if (!log.length) return html`<p>No runs yet. Every finished backtest is kept here.</p>`;
+  return html`<div class="row"><button class="btn ghost" id="compare" disabled>Compare</button><p class="small mut">Tick two to six runs to compare them.</p></div><div id="compared" class="stack"></div>
+    <div class="scroll tall"><table class="data" id="log"><caption><span>All runs, newest first</span></caption><thead><tr><th scope="col">Strategy</th><th scope="col" class="l">Tick</th><th scope="col" class="l">Prices</th><th scope="col" class="l">Verdict</th><th scope="col">Trades</th><th scope="col">Average</th><th scope="col">Growth</th><th scope="col">Drawdown</th><th scope="col" class="l">Date</th></tr></thead>
+    <tbody>${log.map(r => html`<tr aria-current="${r.id === current}"><th scope="row"><button class="link" data-open="${r.id}">${r.name}</button></th><td class="l"><label class="tick"><input type="checkbox" value="${r.id}" aria-label="Compare ${r.name}, ${r.created}"></label></td>
+      <td class="l">${r.symbol} ${lbl(r.step / 60)}</td><td class="l">${r.kind === 'holdout' ? 'Holdout: ' : ''}${r.trades ? r.verdict : 'No trades'}</td><td>${whole(r.trades)}</td><td>${inR(r.expectancy_r)}</td><td>${change(r.growth)}</td><td>${fall(r.max_drawdown)}</td><td class="l">${r.created}</td></tr>`)}</tbody></table></div>`;
+}
+export function comparison(reply, log) {
+  const chosen = reply.runs.map(id => log.find(r => r.id === id)), letter = i => String.fromCharCode(65 + i), start = reply.curves.map(c => c[0]);
+  const lines = reply.curves.map((c, i) => ({values: c.map(v => v / start[i] * 100), stroke: STROKES[i]}));
+  return html`${plot('Compared accounts by day', reply.day, [{cls: 'high', format: whole, lines}], saysCompared(reply))}
+    ${table(html`<b>Side by side</b>Every account starts at 100 on the first shared day`, ['Run', 'Prices', 'Trades', 'Average', 'Growth', 'Drawdown'], chosen.map((r, i) => [html`${key(STROKES[i])}${letter(i)} ${r.name}`, `${r.symbol} ${lbl(r.step / 60)}`, whole(r.trades), inR(r.expectancy_r), change(r.growth), fall(r.max_drawdown)]), {left: [1]})}
+    ${table(html`<b>Correlation of the daily results</b>`, ['', ...chosen.map((_, i) => letter(i))], reply.correlation.map((row, i) => [letter(i), ...row.map(v => signed(v))]), {note: 'Near +1.00 two runs win and lose on the same days, so running both does not spread the risk.'})}`;
+}
+export const saysAccount = run => i => html`<span>${key('')}Net ${whole(run.curve.net[i])}</span><span>${key('thin')}Gross ${whole(run.curve.gross[i])}</span><span>Drawdown ${fall(run.curve.drawdown[i])}</span>`;
+export const saysCompared = reply => i => reply.curves.map((c, k) => html`<span>${key(STROKES[k])}${String.fromCharCode(65 + k)} ${num(c[i] / c[0] * 100, 1)}</span>`);
+
+/* ---------- the printed page ---------- */
+const first = (list, n, what) => [list.slice(0, n), list.length > n && `And ${count(list.length - n, what)} more in the terminal.`];
+export function report(run) {
+  const {data: d, spec, windows: w} = run, {costs: c, sizing: z, kronos: k} = spec, half = Math.ceil(FIGURES.length / 2), names = Object.keys(run.strategy.params);
+  const [list, more] = first(w.list, 8, 'window'), [lines, cut] = first(spec.strategy.text.trim().split('\n'), 20, 'line');
+  const facts = [['Prices', html`${d.symbol} ${lbl(spec.step / 60)}, ${period(d.first, d.last)}, ${whole(d.bars)} bars, clock ${d.clock}`], ['File', `${d.name}, id ${d.id}`],
+    ['Costs', `${c.file_spread ? 'spread of each bar from the file' : `spread ${c.spread} pips`}, slippage ${c.slippage} pips a fill, commission ${c.commission} a lot each way, overnight ${c.funding_long}% (long) and ${c.funding_short}% (short) a year`],
+    ['Size', `${z.kind === 'risk' ? `${share(z.risk)} of the account at risk per trade` : `volatility of ${share(z.vol_target, 0)} a year`}, leverage up to ${z.max_leverage}, account of ${whole(spec.equity)} at the start`],
+    k && ['Kronos', `${k.history} bars of history, ${k.samples} paths, seed ${k.seed}`], ['Program', `code ${spec.code}${spec.model ? ', model ' + spec.model : ''}`]].filter(Boolean);
+  const measured = () => html`${account(run)}
+    <section class="halves">${figures(run, FIGURES.slice(0, half), `${count(run.trades.length, 'trade')} ${basis(run)}`)}${figures(run, FIGURES.slice(half), html`Net is after costs, gross before. ${[...new Set(Object.values(run.why))].join(' ')}`)}</section>
+    <section class="halves"><div>${table(names.length ? `Windows, with the ${names.join(', ')} chosen before each` : 'Windows', ['', names.length ? 'Settings' : '', 'Trades', 'Sum'], list.map(x => [period(...x.test), names.length ? settings(x.params, names) : '', whole(x.trades), inR(x.total_r)]), {note: more})}</div>${costs(run, 'What the costs took')}</section>`;
+  return html`<header><h1>${title(run)}</h1><p class="small">${run.kind === 'holdout' ? 'Holdout' : 'Backtest'} of ${run.created}, run ${run.id}</p></header>
+    <section class="halves"><div class="stack"><p class="word">${run.trades.length ? run.verdict.word : 'No trades'}</p><p>${run.verdict.text}</p></div>${checks(run)}</section>
+    ${run.trades.length ? measured() : html`<section class="halves">${funnel(run)}</section>`}
+    <section class="halves"><dl>${facts.map(([name, text]) => html`<dt>${name}</dt><dd>${text}</dd>`)}</dl><pre>${lines.join('\n')}${cut && '\n' + cut}</pre></section>
+    <footer>Not financial advice. A backtest describes the past; it promises nothing about the future.</footer>`;
+}

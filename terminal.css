@@ -1,0 +1,239 @@
+@font-face{font-family:"JetBrains Mono";font-weight:400;font-display:swap;src:url(fonts/jetbrains-mono-latin-400-normal.woff2) format("woff2")}
+@font-face{font-family:"JetBrains Mono";font-weight:700;font-display:swap;src:url(fonts/jetbrains-mono-latin-700-normal.woff2) format("woff2")}
+/* only for the chart, which draws its axes in it */
+@font-face{font-family:"IBM Plex Mono";font-weight:400;font-display:swap;src:url(fonts/ibm-plex-mono-latin-400-normal.woff2) format("woff2")}
+@font-face{font-family:"IBM Plex Mono";font-weight:600;font-display:swap;src:url(fonts/ibm-plex-mono-latin-600-normal.woff2) format("woff2")}
+
+/* White paper, black type, hairlines. One habit is borrowed from spreadsheets: what you can edit is shaded, what was worked out is white. */
+:root{
+  --fg:#000;--mut:#666;--ctl:#767676;--line:#d9d9d9;--soft:#f5f5f5;
+  --mono:"JetBrains Mono",ui-monospace,Menlo,Consolas,monospace;
+  --t1:.8rem;--t2:.9rem;--t3:1rem;--t4:1.25rem;--t5:1.75rem;
+  --s1:.25rem;--s2:.5rem;--s3:1rem;--s4:1.5rem;--s5:2.5rem;
+  --tap:2.25rem;                                    /* height of a control; 44px where a finger has to hit it */
+}
+@media(pointer:coarse),(max-width:767px){:root{--tap:44px}}
+
+/* Everything is in rem, and rem grows with the screen: 15px on a phone up to 25px on a 4K display. */
+html{font-size:clamp(15px,11px + .36vw,36px);-webkit-text-size-adjust:100%;scrollbar-gutter:stable}      /* the chart keeps its width when a page gets long enough to scroll */
+*{box-sizing:border-box;font-variant-ligatures:none}
+body{margin:0;min-height:100vh;display:flex;flex-direction:column;background:#fff;color:var(--fg);font:400 var(--t3)/1.5 var(--mono);
+  padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+main{flex:1}
+.wrap{width:100%;padding:0 clamp(1rem,2.5vw,2.5rem)}
+[hidden]{display:none!important}
+.vh{position:absolute;width:1px;height:1px;opacity:0;overflow:hidden}
+
+h1,h2,h3{font-weight:700;line-height:1.2;margin:0}
+h1{font-size:var(--t5)}h2{font-size:var(--t4)}h3{font-size:var(--t3)}
+h1:focus{outline:none}
+p,ul{margin:0;max-width:75ch}
+a{color:inherit}
+.mut{color:var(--mut)}.small{font-size:var(--t1)}
+:focus-visible,.drop:focus-within{outline:2px solid var(--fg);outline-offset:2px}
+
+/* controls */
+button,select,input,textarea{font:inherit;color:inherit;border-radius:0}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:max(2.75rem,44px);padding:0 1.25rem;font-weight:700;font-size:var(--t2);
+  background:var(--fg);color:#fff;border:1px solid var(--fg);cursor:pointer;text-decoration:none}
+.btn.ghost{background:#fff;color:var(--fg)}
+.btn:hover{background:#333}.btn.ghost:hover{background:var(--soft)}
+.btn:disabled{opacity:.35;cursor:not-allowed}
+.link{min-height:var(--tap);padding:0;background:none;border:0;text-align:left;text-decoration:underline;text-underline-offset:.2em;cursor:pointer}
+.link:hover{text-decoration-thickness:2px}
+input[type=checkbox]{flex:none;width:1.1rem;height:1.1rem;margin:0;accent-color:#000}
+select,.n,textarea{width:100%;min-height:max(2.75rem,44px);padding:0 var(--s2);font-size:var(--t2);background:var(--soft);border:0;border-bottom:1px solid var(--ctl)}
+select{cursor:pointer}
+.n{text-align:right}
+textarea{display:block;padding:var(--s2);line-height:1.6;resize:vertical}
+[aria-invalid=true]{border:2px solid var(--fg)}
+@media(pointer:coarse){select,.n,textarea{font-size:max(16px,var(--t2))}}      /* below 16px iPhones zoom into the field */
+
+/* the two tools: the open one is black and carries the line, the other one waits in grey */
+#tools{display:flex;justify-content:space-between;border-bottom:1px solid var(--line)}
+#tools nav{display:flex;gap:var(--s4)}
+#tools nav a{position:relative;display:flex;align-items:center;min-height:max(3.25rem,44px);font-size:var(--t4);color:var(--mut);text-decoration:none;transition:color .2s}
+#tools nav a:hover,#tools [aria-current]{color:var(--fg)}#tools [aria-current]{font-weight:700}
+#tools nav a::after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:3px;background:var(--fg);transform:scaleX(0);transform-origin:left;transition:transform .2s}
+#tools [aria-current]::after{transform:none}
+#going{position:absolute;left:100%;margin-left:var(--s2);font-size:var(--t1);font-weight:400;color:var(--mut)}#tools [aria-current] #going{display:none}
+[data-tool=forecaster] [data-for=backtester],[data-tool=backtester] [data-for=forecaster]{display:none!important}
+
+/* page parts */
+.back{display:inline-flex;align-items:center;min-height:44px;color:var(--mut);text-decoration:none}.back:hover{color:var(--fg)}
+.bar{display:flex;gap:var(--s2) var(--s3);align-items:center;min-height:calc(max(2.75rem,44px) + 2*var(--s3));padding:var(--s3) 0}      /* as high with a button as without, so the panes below stay put */
+.bar .btn{flex:none}
+.bar h1{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}      /* one line, so the chart below stays at one height */
+#status{flex:1 1 0;min-width:0;font-size:var(--t2);line-height:1.35}
+.end{margin-left:auto}
+.grid{display:grid;grid-template-columns:minmax(0,1fr);gap:1px}
+.pane{min-width:0;padding:var(--s3) var(--s3) var(--s4);background:#fff;outline:1px solid var(--line)}
+.stack>*+*{margin-top:var(--s3)}.stack>[hidden]:first-child+*{margin-top:0}
+.row{display:flex;flex-wrap:wrap;gap:var(--s2) var(--s3);align-items:center}
+.row label{display:flex;align-items:center;gap:var(--s2)}.row select{width:auto}
+.bad{font-weight:700}
+.notice{border-left:3px solid var(--fg);padding-left:var(--s3)}.bar+.notice{margin-bottom:var(--s3)}
+.disclaimer{margin-top:var(--s4)}
+.foot{margin-top:var(--s5);padding-top:var(--s2);padding-bottom:var(--s2);border-top:1px solid var(--line);color:var(--mut);font-size:var(--t1);text-align:center}
+.foot a{display:inline-flex;align-items:center;min-height:44px;margin-left:var(--s2)}
+
+/* terms */
+.terms{max-height:min(55vh,34rem);max-width:80ch;overflow:auto;border:1px solid var(--line);padding:var(--s2) var(--s4) var(--s3) var(--s5);font-size:var(--t2)}
+.terms li{margin:var(--s3) 0}
+.chk{display:flex;gap:var(--s2);align-items:center;min-height:44px;cursor:pointer}
+
+/* inputs */
+.drop{position:relative;display:flex;flex-direction:column;align-items:center;gap:var(--s1);padding:var(--s5) var(--s3);text-align:center;border:1px dashed var(--ctl);cursor:pointer}
+.drop:hover,.drop.on{background:var(--soft)}
+.drop.sm{padding:var(--s2) var(--s3);min-height:44px;flex-direction:row;justify-content:center;gap:var(--s2)}
+.field{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:0 var(--s2);align-items:stretch;font-size:var(--t2)}
+.field>label,.field>span{display:flex;align-items:center;padding:var(--s1) 0;border-bottom:1px solid var(--line)}
+.field>.why{grid-column:1/-1;padding:var(--s2) 0;border:0}
+#costs .field{grid-template-columns:minmax(0,5fr) minmax(0,3fr)}
+.answers{display:flex;flex-wrap:wrap;gap:var(--s2);margin-top:var(--s2)}
+.runbar{position:sticky;bottom:0;z-index:2;margin:0 -1px;padding:var(--s3) 1px;background:#fff;border-top:1px solid var(--line)}      /* Run is always in reach */
+.runbar p{max-width:none}#refused:not(:empty){padding-bottom:var(--s2);font-weight:700}
+.runbar .row p{flex:1 1 20rem}
+kbd{font-family:inherit}@media(pointer:coarse){kbd{display:none}}
+
+/* chart viewer: the canvas as before; only what is around it follows the rest of the page */
+#chart{width:100%;height:clamp(18rem,55vh,60rem);font:400 1rem/1.65 "IBM Plex Mono",monospace}
+.frame{position:relative}
+#find{position:absolute;right:5.5rem;bottom:2.75rem;z-index:3;min-height:var(--tap);padding:0 var(--s3);font-size:var(--t1);background:#fff;border:1px solid var(--ctl);cursor:pointer}
+#find:hover{border-color:var(--fg)}
+#note{margin-top:var(--s2)}
+#trade{margin-top:var(--s3);padding-top:var(--s3);border-top:1px solid var(--line)}#trade:empty{display:none}
+#trade>p{min-height:3em}                                                         /* two lines, also while the forecast is looked up */
+.cells{display:grid;grid-template-columns:repeat(auto-fit,minmax(8.5rem,1fr));gap:var(--s2) var(--s3);margin-bottom:0}
+.cells dt{color:var(--mut);font-size:var(--t1)}.cells dd{margin:0;font-size:var(--t2);white-space:nowrap}
+.tb{display:flex;flex-wrap:wrap;gap:.6rem 1.25rem;align-items:center;margin-bottom:.6rem;font-size:.8rem}
+.seg{display:flex;flex-wrap:wrap;gap:.35rem .6rem;align-items:center}
+.seg button{min-height:var(--tap);min-width:var(--tap);padding:0 .7rem;border:1px solid var(--fg);background:#fff;color:var(--fg);cursor:pointer}
+.seg button:hover{background:var(--soft)}.seg button[aria-pressed=true]{background:var(--fg);color:#fff}
+.seg label{display:flex;align-items:center;gap:.4rem;min-height:var(--tap)}.seg label:has(:disabled){opacity:.4}
+.seg input[type=number]{width:3.6rem;min-height:var(--tap);padding:0 .3rem;background:var(--soft);border:0;border-bottom:1px solid var(--ctl)}
+#horizon{font-size:.8rem}
+[data-tool=forecaster] #marks{visibility:hidden}                                  /* keeps its place, so the chart does not move */
+#ohlc{min-height:1.5em;margin:0 0 .4rem;color:var(--mut)}
+
+/* tables: words left, numbers right. Only tables of class data: the chart is built from table cells too and must stay as it is. */
+.scroll{overflow:auto;max-width:100%}
+.scroll.tall{max-height:36rem}
+.data{border-collapse:collapse;width:100%;font-size:var(--t2)}
+.data caption{padding-bottom:var(--s2);text-align:left;font-size:var(--t1);color:var(--mut)}
+.data caption span{display:block;position:sticky;left:0;max-width:min(75ch,100vw - 4rem)}      /* readable even where the table is wider than the phone */
+.data caption b{display:block;margin-bottom:var(--s1);color:var(--fg);font-size:var(--t3)}
+.data th,.data td{padding:.35rem 0 .35rem var(--s3);border-bottom:1px solid var(--line);text-align:right;vertical-align:baseline;white-space:nowrap;font-weight:400}
+.data th{color:var(--mut)}
+.data thead th{border-bottom:1px solid var(--fg);vertical-align:bottom}
+.data :is(th,td):first-child{min-width:8em;padding-left:0;text-align:left;white-space:normal}
+.data .l{text-align:left}
+.slim .data :is(th,td):first-child{min-width:0}
+.data small{display:block;color:var(--mut);font-size:var(--t1);white-space:normal}
+.data .few>*{color:var(--mut)}
+time{white-space:nowrap}
+.scroll+p{margin-top:var(--s2)}
+.tall tr{background:#fff}
+.tall thead th{position:sticky;top:0;z-index:1;background:#fff;box-shadow:0 1px 0 var(--fg)}
+.tall tbody th{position:sticky;left:0;background:inherit}
+.tall tr[tabindex]{cursor:pointer;height:var(--tap)}.tall tr[tabindex]:focus-visible{outline-offset:-2px}
+.tall tbody tr:hover,.tall tr[aria-current=true]{background:var(--soft)}.tall tr[aria-current=true]{font-weight:700}
+
+.maps{table-layout:fixed}
+.data.maps :is(th,td){min-width:0;padding:0 0 0 var(--s2);white-space:normal}
+.data.maps :is(th,td):first-child{padding-left:0}
+.maps tbody th{color:var(--fg)}
+.maps select{padding-right:0}
+
+.data.heat{width:auto}
+.data.heat td{min-width:5.5em;padding:.3rem var(--s2);border:1px solid #fff}
+.data.heat th{min-width:0;padding-right:var(--s2);border:0}
+.data.heat tbody th{text-align:right}
+.data.heat small{color:inherit}
+.data.heat .best{outline:2px solid var(--fg);outline-offset:-2px}
+
+/* results */
+.word{font-size:var(--t5);font-weight:700;line-height:1.2}
+.checks{padding:0;list-style:none;font-size:var(--t2)}
+.checks li{display:grid;grid-template-columns:4ch minmax(0,1fr);gap:var(--s3);padding:.35rem 0;border-bottom:1px solid var(--line)}
+.checks b{font-weight:400}.checks .no b{font-weight:700}
+progress{display:block;width:100%;height:.6rem;appearance:none;border:1px solid var(--fg);background:#fff}
+progress::-webkit-progress-bar{background:#fff}progress::-webkit-progress-value{background:#000}progress::-moz-progress-bar{background:#000}
+.tabs{position:relative;display:flex;gap:var(--s4);overflow-x:auto;margin-bottom:var(--s4);border-bottom:1px solid var(--line);scrollbar-width:none}
+.tabs button{flex:none;min-width:44px;min-height:44px;padding:0;font-size:var(--t2);text-align:left;background:none;border:0;border-bottom:3px solid transparent;color:var(--mut);cursor:pointer;transition:color .2s}
+.tabs button:hover{color:var(--fg)}.tabs button:focus-visible{outline-offset:-2px}
+.tabs button[aria-selected=true]{color:var(--fg);font-weight:700;border-color:var(--fg)}
+#panel:focus-visible{outline-offset:var(--s2)}
+.sets{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,22rem),1fr));gap:var(--s5) var(--s4)}
+.sets>*{min-width:0}
+.two{display:grid;gap:var(--s3) var(--s4)}
+.filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,7.5rem),1fr));gap:var(--s2) var(--s3);font-size:var(--t2)}
+.filters label{color:var(--mut)}
+
+/* curves: one drawing for the screen and the printed page */
+.plot{position:relative;font-size:var(--t1);touch-action:pan-y;cursor:crosshair}
+.plot .now{min-height:3em}.now span{display:inline-block;margin-right:1.5em}
+.pic{position:relative;height:clamp(11rem,32vh,24rem);margin-right:7ch;border-bottom:1px solid var(--line)}.pic.low{height:6rem}
+.pic+.pic{margin-top:var(--s4)}
+.pic svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.plot path,.key path{fill:none;stroke:#000;stroke-width:2;stroke-linejoin:round;vector-effect:non-scaling-stroke}
+.plot .rule{stroke:#ececec;stroke-width:1}
+.plot .thin,.key .thin{stroke:var(--ctl);stroke-width:1.5}
+.plot .dash,.key .dash{stroke-dasharray:6 4}.plot .dot,.key .dot{stroke-dasharray:1.5 4}
+.plot .fill{fill:rgba(0,0,0,.12);stroke-width:1}
+.pic span{position:absolute;left:100%;padding-left:1ch;transform:translateY(-50%);white-space:nowrap}
+.days{position:relative;height:1.6em;margin-right:7ch}
+.days span{position:absolute;transform:translateX(-50%);white-space:nowrap}
+.hair{position:absolute;top:0;bottom:0;width:1px;background:var(--ctl);pointer-events:none}
+.key{display:inline-block;width:2.4em;height:.6em;margin-right:.6em;vertical-align:baseline;overflow:visible}
+
+/* layout */
+@media(max-width:767px){
+  #tools nav a{font-size:var(--t3)}#tools .back{font-size:var(--t2)}
+  .bar{flex-wrap:wrap}#title,#status{order:1;flex:1 0 100%}#status{min-height:1.35em}
+  .tb{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin-right:calc(-1*var(--s3))}.tb .seg{flex:none;flex-wrap:nowrap}      /* one row to push along, so the chart starts high on the screen */
+}
+@media(min-width:768px){
+  .cols{grid-template-columns:repeat(2,minmax(0,1fr))}
+  #costs{grid-column:1/-1}#costs .fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 var(--s4)}
+  .two{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(min-width:1200px){
+  .pane{padding:var(--s4)}
+  .cols{grid-template-columns:minmax(0,4fr) minmax(0,5fr) minmax(0,3.5fr)}#ahead{grid-column:2/-1}#ahead>*{max-width:40rem}
+  .cols .pane{display:flex;flex-direction:column}#yaml{flex:1}              /* the editor is as tall as the row */
+  #costs{grid-column:auto}#costs .fields{display:block}
+  .ws.has{grid-template-columns:minmax(0,1fr) 25rem}
+  .has #results{grid-column:1/-1}
+  .has .two{grid-template-columns:minmax(0,1fr)}
+}
+@media(min-width:1800px){
+  .ws.has{grid-template-columns:minmax(0,11fr) minmax(0,9fr);grid-template-rows:auto 1fr}
+  .has #out{grid-row:1/span 2;align-self:start;position:sticky;top:0}.has #results{grid-column:2}.has #ahead-pane{grid-row:1/span 2}
+  .has .two{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(prefers-reduced-motion:reduce){*,::before,::after{animation:none!important;transition:none!important}}
+
+/* The one-page report. js/workspace.js fills it when the browser is about to print, and measures which type size fits on the page. */
+#report{display:none}
+#report.measure{display:block;position:absolute;left:0;top:0;width:186mm;visibility:hidden}
+#report>*{margin-top:var(--s3)}
+#report>header{display:flex;justify-content:space-between;align-items:baseline;margin:0;padding-bottom:var(--s2);border-bottom:1px solid var(--fg)}
+#report>footer{color:var(--mut);font-size:var(--t1)}
+#report .halves{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--s4);align-items:start}
+#report .data :is(th,td){padding-top:.15rem;padding-bottom:.15rem}
+#report .data caption span{position:static;max-width:none}
+#report .data td small{display:inline;margin-left:.5em}#report .data th small{display:none}
+#report .checks li{padding:.15rem 0}
+#report .pic{height:30mm}#report .pic.low{height:12mm;margin-top:var(--s2)}
+#report .now{min-height:0;margin-bottom:var(--s2)}
+#report dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:.15rem var(--s3);margin:0;font-size:var(--t1)}
+#report dt{color:var(--mut)}#report dd{margin:0;overflow-wrap:anywhere}
+#report pre{margin:0;font:inherit;font-size:var(--t1);white-space:pre-wrap;overflow-wrap:anywhere}
+@page{size:A4;margin:12mm}
+@media print{
+  html{font-size:var(--print,10px)}
+  body{display:block;min-height:0}
+  body:has(#report:not(:empty))>:not(#report){display:none}
+  #report{display:block}
+}

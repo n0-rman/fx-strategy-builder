@@ -2,7 +2,8 @@
 testpaths = ["tests"]
 pythonpath = ["."]
 addopts = "-q --strict-markers"
-markers = ["model: loads the real Kronos weights (slower; deselect with -m 'not model')"]
+markers = ["model: loads the real Kronos weights (slower; deselect with -m 'not model')",
+           "browser: opens the page in a headless Google Chrome"]
 
 [tool.ruff]
 line-length = 130
