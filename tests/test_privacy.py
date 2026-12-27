@@ -16,7 +16,7 @@ SECRETS = {
 }
 # The contact address belongs on these two pages: German law requires it in the imprint.
 CONTACT_PAGES = {"index.html", "legal.html"}
-PRIVATE_FILES = r"(^|/)(data|cache|weights|\.venv)/|\.(csv|db|sqlite\d?|npz|safetensors|env|pem|key)$|(^|/)\.env"
+PRIVATE_FILES = r"(^|/)(data|runs|cache|weights|\.venv)/|\.(csv|db|sqlite\d?|npz|safetensors|env|pem|key)$|(^|/)\.env"
 
 
 def tracked():

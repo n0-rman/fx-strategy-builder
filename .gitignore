@@ -16,7 +16,8 @@ me.JPG
 !/Kronos/model/
 !/Kronos/LICENSE
 
-# Forecasts, runs and datasets kept on this computer only
+# The research log (runs, datasets, forecasts) and working files stay on this computer
+runs/
 cache/
 
 # Never commit keys

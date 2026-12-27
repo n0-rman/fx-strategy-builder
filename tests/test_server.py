@@ -31,7 +31,7 @@ def ask(port, method, path, host=None, body=None, kind="application/json"):
 
 @pytest.mark.parametrize("path", [
     "/.git/config", "/.git/HEAD", "/data/", "/data/EURUSD_M30.csv", "/server.py", "/terminal/data.py", "/weights/",
-    "/cache/terminal.db",
+    "/runs/terminal.db", "/cache/x",
     "/fonts/", "/fonts/../data/EURUSD_M30.csv", "/fonts/..%2f.git/config", "/vendor/%2e%2e/server.py", "/.env", "/Kronos/LICENSE",
 ])
 def test_private_paths_are_not_served(port, path):
