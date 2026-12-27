@@ -89,7 +89,7 @@ def test_the_model_is_given_the_bars_up_to_the_signal(calls):
 
 
 def test_signals_by_hand(monkeypatch):
-    """Ten futures that end at 96 to 104 and 205 after a last close of 100. Neither the first step nor other columns may matter."""
+    """Ten futures that end at 96 to 104 and 205 after a last close of 100. The first step and other columns must not matter."""
     paths = np.full((10, 2, 6), 1e6)
     paths[:, 1, 3] = [103, 96, 205, 99, 100, 101, 98, 104, 97, 102]
     monkeypatch.setattr(signals, "predict_paths", lambda *a, **k: paths)

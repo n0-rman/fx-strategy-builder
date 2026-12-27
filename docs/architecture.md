@@ -10,8 +10,8 @@ One local Python server, one web page, no build step. The browser holds inputs a
       store.py        one SQLite file (runs/terminal.db): forecasts, datasets, runs, holdouts, paper sessions
       signals.py      Kronos forecasts as signals: past bars only, fixed seeds, cached
       expression.py   safe expression language and indicators
-      strategy.py     Strategy base class, YAML strategies, instrument costs, sizing, validation
-      engine.py       fills, costs, gaps, funding, position size
+      strategy.py     Strategy base class, YAML strategies, instruments, validation
+      engine.py       Signals, Costs, Sizing; fills, gaps, funding, position size, trades
       metrics.py      trade and equity statistics, Deflated Sharpe Ratio
       validate.py     windows, sensitivity, walk-forward, Monte Carlo, baselines, cost stress, holdout, verdict
       research.py     Kronos accuracy, breakdowns, features, comparison
@@ -96,7 +96,7 @@ Frozen dataclass of equal-length numpy arrays, oldest first.
 
 ### Strategies (`strategy.py`)
 
-    Strategy.signals(bars, params, kronos) -> Signals
+    Strategy.signals(bars, params, kronos) -> Signals (engine.py)
 
 | field | type | meaning at bar `i` |
 |---|---|---|
@@ -117,13 +117,15 @@ Frozen dataclass of equal-length numpy arrays, oldest first.
 
 `StrategyError(ValueError)` carries `problems = [{"where", "line", "message"}]`, all of them at once where possible.
 
-    Costs(pip, spread, slippage, commission, lot, funding_long, funding_short, spread_factor=1.0);  costs.times(2)
+### Engine (`engine.py`)
+
+    Costs(pip, spread, slippage, commission, lot, funding_long, funding_short, file_spread=False, spread_factor=1.0)
+    costs.times(2), costs.check(price)
     Sizing(kind="risk", risk=0.01, vol_target=0.10, max_leverage=30.0)
 
-Spread and slippage are in pips; `spread=None` uses the file's own. Commission is money per lot and side. Funding is what you pay in percent
-per year, negative if you earn. `kind` is `risk` (a fixed share of the account is lost at the stop) or `volatility`.
-
-### Engine (`engine.py`)
+Spread and slippage are in pips; with `file_spread` each bar uses its own spread and `spread` only fills holes. Commission is money per lot and
+side. Funding is what you pay in percent per year, negative if you earn. `kind` is `risk` (a fixed share of the account is lost at the stop) or
+`volatility`. `costs.check(price)` refuses a pip that does not fit the price, such as EURUSD settings on a yen pair.
 
     simulate(bars, signals, costs, sizing, equity=10_000.0, start=0, end=None) -> Result
 
