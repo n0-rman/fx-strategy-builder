@@ -35,6 +35,8 @@ PORT = int(os.environ.get("PORT", 8000))
 LOOKBACK = min(400, MAX_CONTEXT)       # bars of history the model reads
 MIN_BARS, MAX_STEPS, MAX_BODY = 64, 480, 40_000_000
 LOW_Q, HIGH_Q = 10, 90
+HOSTS = {"localhost", "127.0.0.1"}
+PUBLIC = {"index.html", "forecast.html", "legal.html", "terminal.css", "js", "me.webp", "fonts", "vendor"}
 
 kronos = None                          # (model, tokenizer), loaded in main()
 LOCK = threading.Lock()                # one forecast at a time
@@ -88,6 +90,24 @@ def forecast(body):
 
 
 class Handler(SimpleHTTPRequestHandler):
+    """Only answers this computer, and only shows the site itself: a web page open in another tab must not be able to
+    start work here or read price data, results or the Git history."""
+
+    def parse_request(self):                            # runs before every method
+        if not super().parse_request():
+            return False
+        if self.headers.get("Host", "").rsplit(":", 1)[0] in HOSTS:
+            return True
+        self.send_error(403, f"Open this tool at http://localhost:{PORT}")
+        return False
+
+    def send_head(self):                                # GET and HEAD of files; the resolved path decides, so ../ cannot help
+        path = Path(self.translate_path(self.path))
+        top = path.relative_to(self.directory).parts[:1]
+        if (top and top[0] not in PUBLIC) or (top and path.is_dir()):
+            return self.send_error(404)
+        return super().send_head()
+
     def end_headers(self):
         # Fonts and the chart library never change; everything else is re-checked (a quick 304 when unchanged).
         fixed = self.command == "GET" and self.path.startswith(("/fonts/", "/vendor/"))
@@ -105,6 +125,8 @@ class Handler(SimpleHTTPRequestHandler):
     def do_POST(self):
         if self.path.split("?")[0] != "/api/forecast":
             return self.send_error(404)
+        if self.headers.get_content_type() != "application/json":    # browsers ask first before another site may send this type
+            return self.reply(415, {"error": "Requests must be JSON."})
         try:
             size = int(self.headers.get("Content-Length") or 0)
             if size > MAX_BODY:

@@ -10,9 +10,9 @@ WEEK = 7 * 86400
 
 @dataclass(frozen=True)
 class Bars:
-    """Equal-length arrays, oldest bar first. `time` is the file's own clock (chart, Kronos), `utc` is true UTC (sessions, funding)."""
-    time: np.ndarray
-    utc: np.ndarray
+    """Equal-length arrays, oldest bar first."""
+    time: np.ndarray                    # bar open in seconds on the file's own clock: what the chart shows and Kronos reads
+    utc: np.ndarray                     # the same moment in true UTC, for sessions and overnight funding
     open: np.ndarray
     high: np.ndarray
     low: np.ndarray
