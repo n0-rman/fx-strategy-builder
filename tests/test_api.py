@@ -11,7 +11,7 @@ import torch
 from terminal import signals, validate
 from terminal.api import ROOT, Api, clean, code_version
 from terminal.data import is_open, load, resample
-from terminal.engine import Sizing
+from terminal.engine import Costs, Sizing, simulate
 from terminal.signals import Kronos, KronosSettings
 from terminal.store import Store
 from terminal.strategy import load_instruments, load_yaml
@@ -519,6 +519,191 @@ def test_a_yaml_strategy_is_repeated_from_the_run_and_not_from_the_file(api, roo
     run = study(api)
     (root / "strategies" / "cross.yaml").write_text("changed")
     assert api.tools(run["spec"], print)[1].text == CROSS
+
+
+# ---------- paper trading ----------
+
+LIVE = {**FILE, "columns": prices(seed=3, start=1_719_792_000, years=1.3)}         # newer than what Kronos learned from
+KNOWN = 6_000                                           # bars of it that the backtest gets to see: not quite a year
+
+
+def upto(n):
+    """The price file as it was when only `n` of its bars were over."""
+    return {**LIVE, "columns": {name: values[:n] for name, values in LIVE["columns"].items()}}
+
+
+def known_by(n):
+    return load(upto(n)["columns"], "x", "EURUSD", "UTC", "points").bars
+
+
+def at(api, n, late=0):
+    """Sets the clock of the program to the moment bar `n` opens. This file is in UTC."""
+    api.now = lambda: LIVE["columns"]["time"][n] + late
+
+
+def started(api, strategy=None, limits=None, used=None):
+    """A backtest that trades on paper from bar KNOWN + 10 on, if need be with other limits or settings than it had found."""
+    run = study(api, strategy, upto(KNOWN))
+    run["monte_carlo"]["year_drawdown_r"] = limits or run["monte_carlo"]["year_drawdown_r"]
+    run["strategy"]["used"] = used or run["strategy"]["used"]
+    api.store._ask("UPDATE runs SET result = ? WHERE id = ?", json.dumps(run), run["id"])
+    at(api, KNOWN + 10)
+    session = post(api, "paper", action="start", run=run["id"])[0]
+    assert (session["run"], session["state"], session["figures"], session["trades"]) == (run["id"], "waiting", None, [])
+    return run
+
+
+def fed(api, n):
+    """The newest session after a price file with `n` bars, loaded a minute after the last of them was over."""
+    at(api, n, 60)
+    post(api, "datasets", **upto(n))
+    return get(api, "paper")[0]
+
+
+def test_paper_trading_goes_on_where_the_backtest_ended(api, root):
+    """The same trades as the engine makes with the frozen settings on the whole file, from the first bar after the start on."""
+    assert get(api, "paper") == []
+    run, n = started(api, used={"fast": 5, "slow": 20}), KNOWN + 1250
+    session, columns = fed(api, n), LIVE["columns"]
+    bars, spec = known_by(n), run["spec"]
+    alone = simulate(bars, load_yaml(CROSS).signals(bars, run["strategy"]["used"]), Costs(**spec["costs"]),
+                     Sizing(**spec["sizing"]), spec["equity"], KNOWN + 10).trades
+    closed, still = [t for t in alone if t.reason != "end"], [t for t in alone if t.reason == "end"]
+    assert [t["net"] for t in session["trades"]] == pytest.approx([t.net for t in closed]) and len(closed) > 20 and still
+    assert session["open"]["r"] == pytest.approx(still[0].r) and session["figures"]["net"]["trades"] == len(closed)
+    assert (session["name"], session["symbol"], session["step"], session["error"]) == ("cross", "EURUSD", HOUR, None)
+    assert session["limits"] == run["monte_carlo"]["year_drawdown_r"] and session["last"] == columns["time"][n - 1]
+    assert session["ended"] == columns["time"][n - 1] + HOUR and session["age"] == api.now() - session["ended"]
+    assert [entry["kind"] for entry in session["log"]] == ["start", "prices"]
+    assert get(Api(FAKE, threading.Lock(), root, api.now), "paper") == [session]                          # after a restart
+    at(api, n, 120)
+    stopped, = post(api, "paper", action="stop", run=run["id"])
+    assert stopped["state"] == "stopped" and stopped["trades"] == session["trades"] and stopped["open"]
+    over = fed(api, n + 100)
+    assert over["trades"][:-1] == session["trades"] and over["trades"][-1]["reason"] == "hand" and not over["open"]
+    assert fed(api, n + 200) == {**over, "age": 60 + columns["time"][n + 200] - columns["time"][n + 199] - HOUR + (
+        columns["time"][n + 199] - columns["time"][n + 99])}, "stopped, so later files do not matter"
+
+
+def test_after_the_limit_only_the_person_starts_it_again(api):
+    run = started(api, limits={"95": 1.5, "99": 2.5})
+    session = fed(api, KNOWN + 1200)
+    assert session["state"] == "limit" and session["fall"] > 2.5
+    count = len(session["trades"])
+    assert len(fed(api, KNOWN + 1250)["trades"]) == count
+    at(api, KNOWN + 1250, 90)
+    again, = post(api, "paper", action="start", run=run["id"])
+    assert (again["state"], again["fall"], len(again["trades"])) == ("waiting", 0, count)
+    kinds = [entry["kind"] for entry in again["log"]]
+    assert kinds[-1] == "start" and "limit" in kinds and "stop" not in kinds
+    later = fed(api, KNOWN + 1500)
+    assert later["trades"][:count] == session["trades"] and len(later["trades"]) > count
+
+
+def test_what_cannot_be_traded_on_paper(api):
+    run, loses = study(api, file=upto(KNOWN)), study(api)
+    assert loses["strategy"]["used"] is None
+    few = study(api, file=upto(700))
+    other = api.store.save_run("holdout", loses["spec"], {}, {"figures": loses["figures"]})
+    for key, status, says in ((loses["id"], 400, "nothing to trade"), (few["id"], 400, "at least 30 trades"),
+                              (other, 400, "Only a backtest"), ("0123", 404, "no such run"), (None, 404, "no such run")):
+        assert says in post(api, "paper", status, action="start", run=key)["error"]
+    for action in (None, "buy"):
+        assert "start or stop" in post(api, "paper", 400, action=action)["error"]
+    at(api, KNOWN - 1)
+    assert "end later than now" in post(api, "paper", 400, action="start", run=run["id"])["error"]
+    assert get(api, "paper") == post(api, "paper", action="stop") == []
+    at(api, KNOWN)
+    post(api, "paper", action="start", run=run["id"])
+    assert "already being traded" in post(api, "paper", 409, action="start", run=run["id"])["error"]
+
+
+def test_a_strategy_without_parameters_can_be_traded(api):
+    run = started(api, {"text": CROSS[:CROSS.index("params")].replace("fast", "10").replace("slow", "40")})
+    assert run["strategy"]["used"] == {} and fed(api, KNOWN + 600)["trades"]
+
+
+def test_one_press_stops_every_session(api):
+    first, second = started(api), started(api, {"file": "bollinger_fade.py"})
+    states = lambda: {session["run"]: session["state"] for session in get(api, "paper")}
+    fed(api, KNOWN + 300)
+    assert set(states().values()) == {"running"}
+    post(api, "paper", action="stop", run=first["id"])
+    assert states() == {first["id"]: "stopped", second["id"]: "running"}
+    at(api, KNOWN + 310)
+    post(api, "paper", action="start", run=first["id"])
+    moment = LIVE["columns"]["time"][KNOWN + 320]
+    at(api, KNOWN + 320)
+    assert [session["log"][-1] for session in post(api, "paper", action="stop")] == [{"at": moment, "kind": "stop"}] * 2
+
+
+def test_only_files_of_its_pair_and_timeframe_reach_a_session(api):
+    started(api)
+    before, n = get(api, "paper")[0], KNOWN + 800
+    at(api, KNOWN + 10)
+    longer = resample(known_by(n), 4 * HOUR)
+    at(api, n)
+    post(api, "datasets", **{**upto(n), "symbol": "GBPUSD"})
+    post(api, "datasets", **{**upto(n), "spread_unit": "price",
+                             "columns": {name: getattr(longer, name).tolist() for name in LIVE["columns"]}})
+    assert get(api, "paper")[0]["log"] == before["log"]
+    other = {**FILE, "name": "elsewhere.csv", "columns": prices(seed=8, start=1_719_792_000, years=1.2)}
+    assert post(api, "datasets", **other)["name"] == "elsewhere.csv"
+    refused = get(api, "paper")[0]
+    assert refused["log"][-1]["kind"] == "refused" and "another source" in refused["log"][-1]["text"]
+    assert (refused["last"], refused["state"]) == (before["last"], "waiting")
+    assert fed(api, n)["last"] == LIVE["columns"]["time"][n - 1]
+
+
+def test_a_session_that_cannot_go_on_keeps_what_it_did(api, root):
+    started(api, {"file": "bollinger_fade.py"})
+    file, before = root / "strategies" / "bollinger_fade.py", fed(api, KNOWN + 400)
+    text = file.read_text("utf8")
+    file.write_text(text + "\n# changed\n", "utf8")
+    broken = fed(api, KNOWN + 500)
+    assert (broken["state"], broken["trades"]) == ("error", before["trades"]) and "has changed since this run" in broken["error"]
+    file.unlink()
+    assert "not in the strategies folder" in fed(api, KNOWN + 600)["error"]
+    file.write_text(text, "utf8")
+    healed = fed(api, KNOWN + 700)
+    assert healed["state"] == "running" and healed["error"] is None and len(healed["trades"]) > len(before["trades"])
+
+    record = api.store.paper(healed["run"])                                # as if the program had worked it out differently then
+    record["result"]["trades"][0]["r"] += 0.01
+    api.store.save_paper(record)
+    broken = fed(api, KNOWN + 800)
+    assert broken["state"] == "error" and "other results" in broken["error"] and len(broken["trades"]) == len(healed["trades"])
+    assert "other results" in post(api, "paper", action="stop")[0]["error"]
+    assert get(api, "paper")[0]["state"] == "stopped"
+
+
+def test_a_stop_counts_from_the_moment_it_was_pressed(api):
+    """However long the program is still busy with a price file."""
+    started(api)
+    pressed, looked = LIVE["columns"]["time"][KNOWN + 50], threading.Event()
+    api.now = lambda: looked.set() or pressed
+    button = threading.Thread(target=post, args=(api, "paper"), kwargs={"action": "stop"})
+    with api.paper_guard:
+        button.start()
+        assert looked.wait(10)
+        at(api, KNOWN + 90)
+    button.join()
+    assert get(api, "paper")[0]["log"][-1] == {"at": pressed, "kind": "stop"}
+
+
+def test_kronos_on_paper(api, monkeypatch):
+    """Bars of four hours from an hourly file. Kronos is asked about new bars only, and never twice."""
+    run = started(api, {"file": "asks.yaml"})
+    asked = lambda: len(api.store._ask("SELECT key FROM forecasts"))
+    before = asked()
+    session = fed(api, KNOWN + 1400)
+    since = int(load_yaml(ASKS).wanted(resample(known_by(KNOWN + 1400), 4 * HOUR), {})[6][-1400 // 4:].sum())
+    assert 0 < asked() - before <= since + 1 and session["step"] == 4 * HOUR
+    assert session["trades"] and all(t["horizon"] == 6 and t["forecast"] for t in session["trades"])
+    monkeypatch.setattr(signals, "predict_paths", None)
+    assert post(api, "paper", action="stop")[0]["trades"] == session["trades"]
+    monkeypatch.setattr("terminal.api.fingerprint", lambda model: "another")
+    assert "Kronos has changed" in post(api, "paper", 409, action="start", run=run["id"])["error"]
 
 
 def test_compare(api):

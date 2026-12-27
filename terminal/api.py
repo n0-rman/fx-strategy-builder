@@ -1,4 +1,5 @@
-"""Everything under /api/ except the live forecast: price files, strategies, the job in the background and the research log.
+"""Everything under /api/ except the live forecast: price files, strategies, the job in the background, the research log and
+paper trading.
 
 Knows nothing about web servers: server.py hands over method, path, and query or body, and sends the reply."""
 import hashlib, math, platform, re, secrets, threading, time, traceback
@@ -10,9 +11,10 @@ import numpy as np
 import pandas as pd
 import torch
 
-from terminal import research, validate
+from terminal import paper, research, validate
 from terminal.data import future_times, load, resample
 from terminal.engine import Costs, Sizing
+from terminal.metrics import MIN_TRADES
 from terminal.signals import Kronos, KronosSettings, fingerprint
 from terminal.store import Store, about
 from terminal.strategy import check_lookahead, load_folder, load_instruments, load_yaml
@@ -114,11 +116,11 @@ def at_step(bars, step):
 
 
 class Api:
-    def __init__(self, model, lock, root=ROOT):
-        """`model` is (model, tokenizer) and `lock` the one the live forecaster holds while it uses them."""
+    def __init__(self, model, lock, root=ROOT, now=time.time):
+        """`model` is (model, tokenizer), `lock` the one the live forecaster holds while it uses them, `now` the clock."""
         self.model, self.lock, self.root, self.code = model, lock, Path(root), code_version()
         self.store = Store(self.root / "runs" / "terminal.db")
-        self.job, self.guard = None, threading.Lock()
+        self.job, self.guard, self.paper_guard, self.now = None, threading.Lock(), threading.Lock(), now
         self.routes = [
             ("GET", "/api/setup", self.setup), ("POST", "/api/datasets", self.add_dataset),
             ("GET", r"/api/datasets/(\w+)/bars", self.bars), ("GET", r"/api/datasets/(\w+)/accuracy", self.record),
@@ -126,7 +128,7 @@ class Api:
             ("POST", "/api/jobs", self.start), ("GET", r"/api/jobs/(\w+)", self.watch),
             ("POST", r"/api/jobs/(\w+)/cancel", self.cancel), ("GET", "/api/runs", self.runs),
             ("GET", r"/api/runs/(\w+)", self.run), ("GET", r"/api/runs/(\w+)/forecast/(\d+)", self.replay),
-            ("POST", "/api/compare", self.compare),
+            ("POST", "/api/compare", self.compare), ("GET", "/api/paper", self.papers), ("POST", "/api/paper", self.press),
         ]
 
     def handle(self, method, path, given):
@@ -155,11 +157,13 @@ class Api:
         return load_instruments(self.root / "instruments.yaml")
 
     def add_dataset(self, body):
-        """Stores a price file. `written` is when it was saved, in seconds: a bar that was still forming then is left out."""
+        """Stores a price file and hands it to paper trading. `written` is when it was saved, in seconds: a bar that was still
+        forming then is left out."""
         written = None if body.get("written") is None else number("written", body["written"])
         dataset = load(section(body, "columns"), str(body.get("name") or "")[:200], str(body.get("symbol") or "")[:20],
                        body.get("clock"), body.get("spread_unit"), written)
         self.store.save_dataset(dataset)
+        self.feed(dataset)
         return about(dataset)
 
     def dataset(self, key):
@@ -182,7 +186,8 @@ class Api:
                 if "error" in entry:
                     raise Refused(entry["error"], field="strategy")
                 return entry["strategy"]
-        raise Refused("Choose a strategy, or write one.", field="strategy")
+        missing = f"{file} is not in the strategies folder." if file else "Choose a strategy, or write one."
+        raise Refused(missing, field="strategy")
 
     def check(self, body):
         """Can this strategy be used, and how many forecasts would its first run take on this price file?"""
@@ -257,16 +262,19 @@ class Api:
                 "versions": {"python": platform.python_version(), "numpy": np.__version__, "pandas": pd.__version__,
                              "torch": torch.__version__}}
 
-    def tools(self, spec, progress):
-        """What a run needs, made again from its spec alone, so that a repeat cannot differ from the original."""
+    def tools(self, spec, progress, session=None):
+        """What a run needs, made again from its spec alone, so that a repeat cannot differ from the original. For a paper
+        session the bars that came in since are added."""
         strategy = self.strategy(spec["strategy"])
         if strategy.text != spec["strategy"]["text"]:
             raise Refused(f"{strategy.file} has changed since this run. Start a new run with the new version.", 409)
-        bars, kronos = self.prices(spec, progress)
+        bars, kronos = self.prices(spec, progress, session)
         return bars, strategy, Costs(**spec["costs"]), Sizing(**spec["sizing"]), kronos, self.store, spec["equity"]
 
-    def prices(self, spec, progress):
+    def prices(self, spec, progress, session=None):
         bars = at_step(self.dataset(spec["dataset"]).bars, spec["step"])
+        if session:
+            bars = paper.known(session, bars)
         return bars, spec["kronos"] and Kronos(bars, KronosSettings(**spec["kronos"]), self.store, self.model, self.lock,
                                                partial(progress, "Asking Kronos"))
 
@@ -361,3 +369,83 @@ class Api:
         if any(run["kind"] == "accuracy" for run in runs):
             raise Refused("Only backtests can be compared.")
         return {"runs": keys, **research.compare(runs)}
+
+    # ---- paper trading
+
+    def papers(self, _):
+        """Every session as it stood after the last price file, the newest first."""
+        return [self.view(session) for session in self.store.papers()]
+
+    def view(self, session):
+        run, result = self.run(None, session["id"]), session["result"]
+        state = "stopped" if session["periods"][-1]["to"] else "error" if session["error"] else result["state"]
+        return {**result, "run": run["id"], "name": run["strategy"]["name"], "symbol": run["data"]["symbol"],
+                "step": run["spec"]["step"], "limits": run["monte_carlo"]["year_drawdown_r"], "state": state,
+                "error": session["error"], "age": self.now() - result["ended"], "log": paper.history(session)}
+
+    def press(self, body):
+        """Start or Stop. It counts from the moment it was pressed, even if a price file is still being read then."""
+        now, action, key = math.ceil(self.now()), body.get("action"), body.get("run")
+        if action not in ("start", "stop"):
+            raise Refused("`action` must be start or stop.")
+        with self.paper_guard:
+            if action == "start":
+                self.begin(str(key), now)
+            else:                                       # without a run it stops every session
+                for session in self.store.papers():
+                    if key in (None, session["id"]) and not session["periods"][-1]["to"]:
+                        self.follow(paper.stop(session, now))
+            return self.papers(None)
+
+    def begin(self, key, now):
+        run, session = self.run(None, key), self.store.paper(key)
+        if run["kind"] != "study":
+            raise Refused("Only a backtest can be traded on paper.")
+        if not run["monte_carlo"]:
+            raise Refused(f"Paper trading needs a backtest with at least {MIN_TRADES} trades, to know how far the strategy falls "
+                          f"in a normal year. This one has {run['figures']['net']['trades']}.")
+        if run["strategy"]["used"] is None:
+            raise Refused("No setting had made money before the newest prices of this backtest, so there is nothing to trade.")
+        if session and self.view(session)["state"] not in ("limit", "stopped"):
+            raise Refused("This backtest is already being traded on paper.", 409)
+        new = {"id": key, "periods": [], "files": [], "result": None}
+        session = self.trade_on(paper.start(session or new, now))
+        if session["result"]["ended"] > now:
+            raise Refused("The prices of this backtest end later than now. Check the clock of this computer.")
+        self.store.save_paper(session)
+
+    def feed(self, dataset):
+        """Hands a price file to the sessions of its pair and timeframe. One that was stopped only waits for the price that
+        closes what was open."""
+        now = math.ceil(self.now())
+        with self.paper_guard:
+            for session in self.store.papers():
+                run, stopped = self.run(None, session["id"]), session["periods"][-1]["to"]
+                if (run["data"]["symbol"], run["data"]["step"]) != (dataset.symbol, dataset.bars.step):
+                    continue
+                step = run["spec"]["step"]
+                known = paper.known(session, at_step(self.dataset(run["spec"]["dataset"]).bars, step))
+                if not stopped or known.utc[-1] < stopped:
+                    self.follow(paper.take(session, known, at_step(dataset.bars, step), dataset.name, now))
+
+    def follow(self, session):
+        """Trades a session on and keeps it. If that is not possible any more it says why, and what it had done stays."""
+        try:
+            session = self.trade_on(session)
+        except ValueError as e:
+            session = {**session, "error": str(e)}
+        self.store.save_paper(session)
+
+    def trade_on(self, session):
+        """The session with everything it has done by now, traded again from its start."""
+        run = self.run(None, session["id"])
+        spec, done = run["spec"], session["result"]
+        if spec["kronos"] and spec["model"] != fingerprint(self.model):
+            raise Refused("Kronos has changed since this run. Start a new run with the new version.", 409)
+        bars, strategy, costs, sizing, kronos, _, equity = self.tools(spec, lambda *_: None, session)
+        result = clean(paper.replay(session, bars, strategy, kronos, costs, sizing, equity, run["strategy"]["used"],
+                                    run["monte_carlo"]["year_drawdown_r"]))
+        if done and not paper.kept(done["trades"], result["trades"]):
+            raise Refused("The program now gets other results for trades that were already recorded. They stay as they were, but "
+                          "this session cannot go on. Start one from a new backtest.", 409)
+        return {**session, "result": result, "error": None}
