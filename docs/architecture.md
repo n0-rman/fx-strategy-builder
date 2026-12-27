@@ -15,6 +15,7 @@ One local Python server, one web page, no build step. The browser holds inputs a
       metrics.py      trade and equity statistics, Deflated Sharpe Ratio
       validate.py     windows, sensitivity, walk-forward, Monte Carlo, baselines, cost stress, holdout, verdict
       research.py     Kronos accuracy, breakdowns, features, comparison
+      paper.py        paper trading: a finished backtest goes on with its settings frozen, on prices made after Start
       api.py          routes and the background job
     strategies/       YAML and Python strategies
     instruments.yaml  pip size, spread, commission, slippage, funding per instrument
@@ -29,12 +30,13 @@ Git ignores it, together with `data/` and `cache/`. Nothing under `terminal/` im
 2. Undefined is NaN in arrays and null in JSON, never infinity. Undefined never means "yes".
 3. Same inputs, same outputs: every random draw has a seed that is stored with the run.
 4. Messages say what is wrong, where, and how to fix it. Bad input raises ValueError; the API turns it into a 400.
-5. Nothing here can place a real order.
+5. Nothing here can place a real order. Paper trading only works out what would have happened.
 6. One warm-up for every parameter set of a run: no signals until the slowest indicator of the whole grid has settled.
 7. Each walk-forward window is its own simulation: it starts flat and closes what is open at its last bar, so no later price can reach a score.
 8. Kronos is skipped only where the rest of the rule already decides; a cross needs bar `i` and bar `i - 1`.
 9. A strategy that uses Kronos is judged only on trades signalled from 1 July 2024 on, after the model's training data ends.
 10. The heatmap uses only bars before the first unseen window. The holdout is in no other figure.
+11. What paper trading has recorded stays as it is, whatever a later price file or a changed program says about it.
 
 ## Contracts
 
@@ -79,7 +81,7 @@ Frozen dataclass of equal-length numpy arrays, oldest first.
     save_run(kind, spec, summary, result, daily=None) -> id;  run(id);  runs()
     attempts(symbol, first, last)                    daily unseen returns of earlier studies on overlapping dates
     holdout(symbol), lock_holdout(symbol, first, last), open_holdout(symbol, run)
-    save_paper(session), paper(id), papers()         for paper trading, which is not built yet
+    save_paper(session), paper(id), papers()         paper trading; a session has the id of its run
 
 `spec` repeats a run exactly: dataset id, strategy text, params, costs, sizing, Kronos settings, seeds, code version, model fingerprint, versions.
 
@@ -92,7 +94,7 @@ Frozen dataclass of equal-length numpy arrays, oldest first.
     fingerprint(model)
 
 `model` is `(model, tokenizer)` and `lock` the one the live forecaster holds. `cache` is anything with `get` and `put`.
-`on_progress(done, total)` counts the new forecasts of one call and may raise to stop.
+`on_progress(done, total)` counts the new forecasts of one call and may raise to stop. Bars before `kronos.first` are never asked about.
 
 ### Strategies (`strategy.py`)
 
@@ -141,7 +143,7 @@ side. Funding is what you pay in percent per year, negative if you earn. `kind` 
 | gross, spread, slippage, commission, funding, net | money; `gross - spread - slippage - commission - funding == net` |
 | r | net / risk |
 | mae, mfe | worst and best open result in R |
-| reason | stop, gap (past the stop at an open), target, signal, end |
+| reason | stop, gap (past the stop at an open), target, signal, end; on paper also hand: closed because the person pressed Stop |
 | capped, both | size cut by the leverage limit; stop and target touched in the same bar, counted as stop |
 
 ### Statistics (`metrics.py`, `validate.py`, `research.py`)
@@ -217,6 +219,46 @@ in its spec, is not in the list of runs and does not count as an attempt.
      "verdict": {"word": "Better than chance" | "No better than chance", "text", "reasons": [{"ok", "text"}]}
     }
 
+### Paper trading (`paper.py`)
+
+A session goes on with a finished backtest: its strategy, its frozen settings `strategy.used`, its costs, sizing and account. It has the id of
+that run, and only bars that opened after Start was pressed count. It needs a run of kind `study` with a Monte Carlo, so 30 trades or more.
+
+    start(session, now), stop(session, now)          a new period begins; the last one ends
+    take(session, bars, new, name, now)              the session with what a price file adds, or with the reason why it was refused
+    known(session, bars)                             the bars of the backtest and those that came in since
+    replay(session, bars, strategy, kronos, costs, sizing, equity, used, limits) -> dict      the result below
+    history(session)                                 what happened, the oldest first
+    kept(before, after)                              whether every recorded trade is still there and came out the same
+
+`now` is passed in, in true UTC seconds. Only what cannot be worked out again is stored, with the last result:
+
+    {"id", "periods": [{"from", "to": t | null}], "result": {...}, "error": text | null,
+     "files": [{"at", "name", "differ", "bars": {...}} | {"at", "name", "refused": text}]}
+
+- Every price file of the same pair and timeframe carries a session on. Each time it is traded again from its start by the code of the
+  backtest (`validate.trade_through`, `rows`, `curve`, `metrics.figures`), so nothing can drift away from the record.
+- A bar counts when it is over. It is stored with the moment it came in, and no later file changes it.
+- A file must share 50 bars with the known ones. If more than 5 of them and more than 1% are missing, added or different, it is
+  refused. If fewer are, the page says so and the session keeps what it had seen.
+- The fall is counted in R after every closed trade, from the highest point since the last Start. Beyond the 95th percentile of
+  `monte_carlo.year_drawdown_r` it is an alert. Beyond the 99th nothing more is opened until the person presses Start, and the fall begins
+  at zero again.
+- After Stop what is open is closed at the first bar that opens after the press.
+- A trade that is still open is in the account, at the last price, and in no figure.
+- If the strategy file or Kronos has changed, or a recorded trade would come out otherwise, the session says that it cannot go on.
+- The alert is slow. An edge of about 0.15 R a trade that goes to zero is noticed within a year in 18, 30 or 42% of the cases, at 40, 100 or
+  200 trades a year. The page says so.
+
+While a session is not stopped, a line at the bottom of every view shows its state and a Stop button. `GET /api/paper` gives all of them:
+
+    [{"run", "name", "symbol", "step", "limits": {"95", "99"},
+      "state": "waiting" | "running" | "alert" | "limit" | "stopped" | "error", "error": text | null,
+      "fall", "last", "ended", "age",            in R; the last known bar on the chart's clock, its end in UTC, and the seconds since then
+      "figures", "why", "curve", "trades",       as in a run result; without a bar after Start null, {}, null and []
+      "open": trade | null, "events": [{"at", "kind": "alert" | "limit", "fall"}],
+      "log": [{"at", "kind": "start" | "stop" | "prices" | "refused" | "alert" | "limit", "name"?, "differ"?, "bars"?, "last"?, "text"?, "fall"?}]}]
+
 ### HTTP
 
 Every reply is JSON; an error is `{"error", "field"?, "choices"?, "problems"?, "quality"?}` with status 400, 404, 409, 415 or 500.
@@ -225,7 +267,7 @@ Every reply is JSON; an error is `{"error", "field"?, "choices"?, "problems"?, "
 |---|---|
 | POST /api/forecast | unchanged |
 | GET /api/setup | `{strategies: [{file, name, text, error?, params, defaults, uses_kronos}], instruments: {name: costs}, datasets: [...], job}` |
-| POST /api/datasets | `{name, symbol, clock?, spread_unit?, written?, columns}` -> dataset without its bars |
+| POST /api/datasets | `{name, symbol, clock?, spread_unit?, written?, columns}` -> dataset without its bars; before that it carries on the paper sessions of this pair and timeframe |
 | GET /api/datasets/ID/bars?step=S | `{time, open, high, low, close, volume}` |
 | POST /api/check | `{strategy: {file} or {text}, dataset?}` -> `{name, params, defaults, uses_kronos, horizons, forecasts, seconds}` |
 | GET /api/datasets/ID/accuracy?step=S | `{run}`: the last test of Kronos on this file with the model and settings in use, or null |
@@ -236,3 +278,5 @@ Every reply is JSON; an error is `{"error", "field"?, "choices"?, "problems"?, "
 | GET /api/runs/ID | the run result, or the test of Kronos |
 | GET /api/runs/ID/forecast/N | `{signal, times, low, mid, high, paths}`: what Kronos said at the signal of trade N, from the store |
 | POST /api/compare | `{runs: [id]}` -> `{runs, day, curves, correlation}`: accounts on shared days, correlation of daily returns |
+| GET /api/paper | every paper session, the newest first |
+| POST /api/paper | `{action: "start", run}` or `{action: "stop", run?}` -> the same list; without a run it stops all; 409 if it runs already, or if the strategy file or Kronos has changed since the run |
