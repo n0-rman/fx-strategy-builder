@@ -1,0 +1,18 @@
+# The same crosses in both directions, taken whenever Kronos expects the price to move the same way at all.
+#
+# The threshold of 0 was chosen because the strategy then trades, not because it earns. Nothing here has been shown to make money.
+
+name: ema_cross_kronos_both
+entry_long: "ema(ema_fast) crosses_above ema(ema_slow) and kronos_return(12) > 0"
+entry_short: "ema(ema_fast) crosses_below ema(ema_slow) and kronos_return(12) < 0"
+stop: "atr(14) * 1.5"
+target_r: 2
+risk_per_trade: 0.01
+
+params:
+  ema_fast: [10, 30, 5]
+  ema_slow: [40, 80, 10]
+
+defaults:
+  ema_fast: 20
+  ema_slow: 50

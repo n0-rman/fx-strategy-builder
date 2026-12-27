@@ -1,0 +1,19 @@
+# What trading costs, per instrument. These are typical values for private accounts, written down from general knowledge and not taken
+# from any broker. Replace them with your broker's: costs decide whether a strategy with many trades can earn anything.
+#
+# pip                      size of a pip in price
+# spread_pips              average distance between bid and ask; only used where the price file has no spread of its own
+# slippage_pips            how much worse than expected an order is filled; not counted at a target
+# commission_per_lot       for each side of a trade, in the currency of the price: dollars for EURUSD, yen for USDJPY
+# lot                      units in one lot
+# funding_long_percent     what holding a position overnight costs per year; negative if you are paid
+# funding_short_percent
+
+EURUSD:
+  pip: 0.0001
+  spread_pips: 0.6             # a typical average with the wide spreads of the night; 0.3 to 0.4 in busy hours
+  slippage_pips: 0.2
+  commission_per_lot: 3
+  lot: 100000
+  funding_long_percent: 3
+  funding_short_percent: -0.5

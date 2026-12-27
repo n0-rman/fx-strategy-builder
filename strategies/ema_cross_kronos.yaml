@@ -1,0 +1,21 @@
+# Buys when the fast average crosses above the slow one and Kronos expects the price to be more than 0.2% higher 12 bars later.
+#
+# It will hardly ever trade: in 618 forecasts for half-hour EURUSD, one every 49 bars from July 2024 to December 2026, Kronos
+# expected more than 0.2% only 4 times (measured with 100 bars of history, as this strategy uses). The funnel of a run shows how
+# many crosses there were and how many of them passed. ema_cross_kronos_both.yaml is the same idea with a condition that does
+# come true.
+
+name: ema_cross_kronos
+entry_long: "ema(ema_fast) crosses_above ema(ema_slow) and kronos_return(12) > min_return"
+stop: "atr(14) * 1.5"          # distance from the entry, in price
+target_r: 2                    # the target is twice as far away as the stop
+risk_per_trade: 0.01           # 1% of the account is lost at the stop
+
+params:                        # [from, to, step]: every combination is tried
+  ema_fast: [10, 30, 5]
+  ema_slow: [40, 80, 10]
+  min_return: 0.002            # one value: always the same
+
+defaults:                      # for a single run
+  ema_fast: 20
+  ema_slow: 50
