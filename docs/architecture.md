@@ -238,6 +238,7 @@ that run, and only bars that opened after Start was pressed count. It needs a ru
 
 - Every price file of the same pair and timeframe carries a session on. Each time it is traded again from its start by the code of the
   backtest (`validate.trade_through`, `rows`, `curve`, `metrics.figures`), so nothing can drift away from the record.
+- With a strategy that uses Kronos the reply to a price file waits for the forecasts of the new bars, about 0.2 s each.
 - A bar counts when it is over. It is stored with the moment it came in, and no later file changes it.
 - A file must share 50 bars with the known ones. If more than 5 of them and more than 1% are missing, added or different, it is
   refused. If fewer are, the page says so and the session keeps what it had seen.
