@@ -18,6 +18,8 @@ NEW_YORK, TRADING = "America/New_York", "New York +7h"      # on the second one 
 OFFERED = ["UTC", "UTC+1", "UTC+2", "UTC+3", "Europe/London", "Europe/Berlin", "Europe/Helsinki", "New York +6h", TRADING,
            NEW_YORK, "America/Chicago", "Australia/Sydney"]  # clocks price files are often on; every fixed one is tried as well
 SESSIONS = ("Rollover", "Asia", "London", "Overlap", "New York")
+VOLATILITY, TREND = ("Low", "Normal", "High"), ("Range", "Trend")
+WEEKDAYS = "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"
 MONTH, YEAR = 20, 260                                       # trading days
 HOLIDAYS = [1224, 1225, 1226, 1231, 101, 102]               # month and day; the market is closed, or open for part of the day
 MIN_BARS = 64                                               # the least the live forecaster takes

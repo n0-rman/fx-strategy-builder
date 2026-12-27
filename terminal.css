@@ -29,7 +29,7 @@ h1{font-size:var(--t5)}h2{font-size:var(--t4)}h3{font-size:var(--t3)}
 h1:focus{outline:none}
 p,ul{margin:0;max-width:75ch}
 a{color:inherit}
-.mut{color:var(--mut)}.small{font-size:var(--t1)}
+.mut{color:var(--mut)}.small{font-size:var(--t1)}h3+.small{margin-top:var(--s1)}
 :focus-visible,.drop:focus-within{outline:2px solid var(--fg);outline-offset:2px}
 
 /* controls */
@@ -51,12 +51,12 @@ textarea{display:block;padding:var(--s2);line-height:1.6;resize:vertical}
 
 /* the two tools: the open one is black and carries the line, the other one waits in grey */
 #tools{display:flex;justify-content:space-between;border-bottom:1px solid var(--line)}
-#tools nav{display:flex;gap:var(--s4)}
+#tools nav{display:flex;gap:var(--s5)}
 #tools nav a{position:relative;display:flex;align-items:center;min-height:max(3.25rem,44px);font-size:var(--t4);color:var(--mut);text-decoration:none;transition:color .2s}
 #tools nav a:hover,#tools [aria-current]{color:var(--fg)}#tools [aria-current]{font-weight:700}
 #tools nav a::after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:3px;background:var(--fg);transform:scaleX(0);transform-origin:left;transition:transform .2s}
 #tools [aria-current]::after{transform:none}
-#going{position:absolute;left:100%;margin-left:var(--s2);font-size:var(--t1);font-weight:400;color:var(--mut)}#tools [aria-current] #going{display:none}
+#tools small{position:absolute;left:100%;margin-left:var(--s2);font-size:var(--t1);font-weight:400;color:var(--mut)}#tools [aria-current] small{display:none}      /* how far a run is, for whoever is in the other tool */
 [data-tool=forecaster] [data-for=backtester],[data-tool=backtester] [data-for=forecaster]{display:none!important}
 
 /* page parts */
@@ -129,6 +129,9 @@ kbd{font-family:inherit}@media(pointer:coarse){kbd{display:none}}
 .data :is(th,td):first-child{min-width:8em;padding-left:0;text-align:left;white-space:normal}
 .data .l{text-align:left}
 .slim .data :is(th,td):first-child{min-width:0}
+.heads .data :is(th,td){padding-left:var(--s2)}.heads thead th{white-space:normal}      /* many columns whose headings take two lines */
+.heads .data :is(th,td):first-child{min-width:0;padding-left:0;white-space:nowrap}
+.data .ref>*{border-top:1px solid var(--fg)}
 .data small{display:block;color:var(--mut);font-size:var(--t1);white-space:normal}
 .data .few>*{color:var(--mut)}
 time{white-space:nowrap}
@@ -170,6 +173,13 @@ progress::-webkit-progress-bar{background:#fff}progress::-webkit-progress-value{
 .filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,7.5rem),1fr));gap:var(--s2) var(--s3);font-size:var(--t2)}
 .filters label{color:var(--mut)}
 
+/* where the real price ended among the simulated ones, one small picture per distance */
+#record>*+*{margin-top:var(--s5)}
+.ranks{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--s4) var(--s3);margin-top:var(--s3);font-size:var(--t1)}
+.ranks figure{margin:0}.ranks figcaption{margin-top:var(--s1)}.ranks small{display:block;font-size:inherit;color:var(--mut)}
+.ranks svg{display:block;width:100%;height:5rem;border-bottom:1px solid var(--fg);overflow:visible}
+.ranks path{vector-effect:non-scaling-stroke}.ranks .even{stroke:var(--ctl);stroke-dasharray:3 3}
+
 /* curves: one drawing for the screen and the printed page */
 .plot{position:relative;font-size:var(--t1);touch-action:pan-y;cursor:crosshair}
 .plot .now{min-height:3em}.now span{display:inline-block;margin-right:1.5em}
@@ -195,6 +205,7 @@ progress::-webkit-progress-bar{background:#fff}progress::-webkit-progress-value{
 }
 @media(min-width:768px){
   .cols{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .ranks{grid-template-columns:repeat(6,minmax(0,1fr))}
   #costs{grid-column:1/-1}#costs .fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 var(--s4)}
   .two{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
@@ -204,12 +215,12 @@ progress::-webkit-progress-bar{background:#fff}progress::-webkit-progress-value{
   .cols .pane{display:flex;flex-direction:column}#yaml{flex:1}              /* the editor is as tall as the row */
   #costs{grid-column:auto}#costs .fields{display:block}
   .ws.has{grid-template-columns:minmax(0,1fr) 25rem}
-  .has #results{grid-column:1/-1}
+  .has :is(#results,#record){grid-column:1/-1}
   .has .two{grid-template-columns:minmax(0,1fr)}
 }
 @media(min-width:1800px){
   .ws.has{grid-template-columns:minmax(0,11fr) minmax(0,9fr);grid-template-rows:auto 1fr}
-  .has #out{grid-row:1/span 2;align-self:start;position:sticky;top:0}.has #results{grid-column:2}.has #ahead-pane{grid-row:1/span 2}
+  .has #out{grid-row:1/span 2;align-self:start;position:sticky;top:0}.has :is(#results,#record){grid-column:2}
   .has .two{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
 @media(prefers-reduced-motion:reduce){*,::before,::after{animation:none!important;transition:none!important}}

@@ -12,7 +12,7 @@ from typing import NamedTuple
 import numpy as np
 import pandas as pd
 
-from terminal import data, metrics
+from terminal import data, metrics, research
 from terminal.engine import Result, Signals, Sizing, simulate
 from terminal.metrics import MARGIN, MIN_SIDE, MIN_TRADES, NORMAL, YEAR
 
@@ -22,8 +22,6 @@ ENOUGH, BUSY = 100, 200                                 # trades a verdict needs
 RANDOM_RUNS, RANDOM_DAYS, PICKS = 1000, 200, 5000
 FUTURES, RUIN, RUIN_TRADES = 5000, 0.30, 500
 LEVELS = 50, 75, 90, 95, 99                             # percentiles of the drawdown
-VOLATILITY, TREND = ("Low", "Normal", "High"), ("Range", "Trend")
-WEEKDAYS = "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"
 OPENED = "Tried once, with the settings chosen before them. They cannot be used for a test again."
 
 
@@ -89,7 +87,7 @@ def study(bars, strategy, costs, sizing, kronos, store, equity=10_000.0, progres
                       "buy_hold": buy_and_hold(seen, run, costs, equity)},
         "monte_carlo": futures(run.trades, net["per_year"], seed, progress) if enough else None,
         "holdout": holdout(bars, held, lock),
-        "breakdowns": [], "features": [],
+        "breakdowns": research.breakdowns(result["trades"], seed), "features": research.features(seen, result["trades"], oracle),
     }
     if strategy.uses_kronos and not result["baselines"]["without_kronos"]:
         why["without_kronos"] = "The Kronos conditions of this strategy cannot be taken out."
@@ -127,7 +125,8 @@ def open_holdout(bars, strategy, costs, sizing, kronos, store, equity, study, pr
         "baselines": {"random": None, "without_kronos": None, "buy_hold": buy_and_hold(known, run, costs, equity)},
         "deflated": study["deflated"] and metrics.deflated_sharpe(
             unseen, store.attempts(bars.symbol, int(days[0]), int(days[-1]))),
-        "holdout": holdout(bars, held, lock), "breakdowns": [], "features": [],
+        "holdout": holdout(bars, held, lock), "breakdowns": research.breakdowns(result["trades"]),
+        "features": research.features(known, result["trades"], oracle),
     }
     if not lock["run"]:                                 # the first look; every later one is marked as seen before
         result["holdout"] |= {"state": "opened", "run": study["id"], "note": OPENED}
@@ -142,6 +141,15 @@ def open_holdout(bars, strategy, costs, sizing, kronos, store, equity, study, pr
 def later(moment, months):
     """The same day of the month and time of day, some calendar months later."""
     return int((pd.Timestamp(moment, unit="s") + pd.DateOffset(months=months)).timestamp())
+
+
+def judged(bars, store):
+    """(start, end) of the bars Kronos can be judged on: newer than its training and not kept back for the last test."""
+    clean, lock = int(np.searchsorted(bars.utc, CLEAN)), store.holdout(bars.symbol)
+    if clean == len(bars):
+        raise ValueError("Kronos learned from prices up to June 2024, and this file has none after that. Load newer prices.")
+    held = locked_part(bars, lock) if lock else newest_fifth(bars, clean)
+    return clean, held[0] if held else len(bars)
 
 
 def locked_part(bars, lock):
@@ -316,8 +324,9 @@ def rows(bars, strategy, kronos, stretches, trades):
             row = asdict(t) | {"n": len(out) + 1, "signal": int(bars.time[i]), "entry_time": int(bars.time[j]),
                                "exit_time": int(bars.time[t.exit_bar]), "bars": t.exit_bar - j,
                                "target": None if np.isnan(t.target) else t.target, "session": data.SESSIONS[int(session[j])],
-                               "weekday": WEEKDAYS[int(weekday[j])], "volatility": word(VOLATILITY, regime["volatility"][i]),
-                               "trend": word(TREND, regime["trend"][i]), "horizon": h,
+                               "weekday": data.WEEKDAYS[int(weekday[j])],
+                               "volatility": word(data.VOLATILITY, regime["volatility"][i]),
+                               "trend": word(data.TREND, regime["trend"][i]), "horizon": h,
                                "forecast": None if h is None else kronos.key(i, h)}
             out.append({name: value for name, value in row.items() if name not in ("entry_bar", "exit_bar", "balance")})
     return out

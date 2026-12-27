@@ -15,7 +15,6 @@ One local Python server, one web page, no build step. The browser holds inputs a
       metrics.py      trade and equity statistics, Deflated Sharpe Ratio
       validate.py     windows, sensitivity, walk-forward, Monte Carlo, baselines, cost stress, holdout, verdict
       research.py     Kronos accuracy, breakdowns, features, comparison
-      paper.py        paper trading, decay alerts, kill switch (no code path to a broker)
       api.py          routes and the background job
     strategies/       YAML and Python strategies
     instruments.yaml  pip size, spread, commission, slippage, funding per instrument
@@ -80,7 +79,7 @@ Frozen dataclass of equal-length numpy arrays, oldest first.
     save_run(kind, spec, summary, result, daily=None) -> id;  run(id);  runs()
     attempts(symbol, first, last)                    daily unseen returns of earlier studies on overlapping dates
     holdout(symbol), lock_holdout(symbol, first, last), open_holdout(symbol, run)
-    save_paper(session), paper(id), papers()
+    save_paper(session), paper(id), papers()         for paper trading, which is not built yet
 
 `spec` repeats a run exactly: dataset id, strategy text, params, costs, sizing, Kronos settings, seeds, code version, model fingerprint, versions.
 
@@ -153,17 +152,22 @@ side. Funding is what you pay in percent per year, negative if you earn. `kind` 
 
     validate.study(bars, strategy, costs, sizing, kronos, store, equity, progress, seed) -> dict      the run result below
     validate.open_holdout(bars, strategy, costs, sizing, kronos, store, equity, study, progress) -> dict
+    validate.judged(bars, store) -> (first, last)                  the bars on which Kronos may be judged: newer than its training, not locked
     progress(stage, done, total)                                   may raise Cancelled
 
-    research.accuracy(bars, kronos, horizons, first, last, progress) -> dict
-    research.breakdowns(bars, trades), features(bars, trades, kronos), compare(runs) -> dict
+    research.accuracy(bars, kronos, horizons, first, last, progress) -> dict      the test of Kronos below
+    research.breakdowns(trades, seed=0), features(bars, trades, kronos) -> list
+    research.compare(runs) -> dict
+
+`chance` in a breakdown or a feature is how often luck alone gives a difference or a correlation this large. Many questions are asked at
+once, so the limit is 5% divided by their number.
 
 ### Run result
 
-What `GET /api/runs/ID` returns. Times are seconds on the chart's clock, days are `YYYY-MM-DD`, shares are fractions, `null` is undefined.
+What `GET /api/runs/ID` returns for a backtest. Times are seconds on the chart's clock, days are `YYYY-MM-DD`, shares are fractions, `null` is undefined.
 
     {
-     "id", "created", "kind": "study" | "holdout" | "accuracy", "spec": {...},
+     "id", "created", "kind": "study" | "holdout", "spec": {...},
      "data": {"id", "name", "symbol", "step", "clock", "first", "last", "bars", "quality": [...]},
      "strategy": {"name", "text", "uses_kronos", "defaults": {}, "params": {name: [values]}, "used": {} | null},
      "basis": "unseen" | "all",                  figures describe unseen windows, or the whole file when it is too short for that
@@ -196,6 +200,23 @@ What `GET /api/runs/ID` returns. Times are seconds on the chart's clock, days ar
      "warnings": ["..."]
     }
 
+### Test of Kronos
+
+Kind `accuracy`. Up to 1,000 forecasts on one price file, none overlapping the next. It belongs to the price file, the model and the settings
+in its spec, is not in the list of runs and does not count as an attempt.
+
+    {
+     "id", "created", "kind": "accuracy", "spec": {"dataset", "step", "kronos", "horizons", "model", ...}, "data": {...},
+     "forecasts", "first", "last", "samples",
+     "should",                                   share of prices an honest range holds; below 0.8 because it is made of few paths
+     "luck": {"direction", "correlation", "inside"},      how far luck alone goes from 0.5, 0 and `should` in 95 of 100 tests
+     "horizons": [{"h", "direction", "correlation",
+                   "error", "whole",             of the middle and of the whole range (CRPS), against no change and the usual moves before
+                   "inside", "ranks": [samples + 1 counts],
+                   "chances": [{"from", "to", "forecasts", "rose"}]}],
+     "verdict": {"word": "Better than chance" | "No better than chance", "text", "reasons": [{"ok", "text"}]}
+    }
+
 ### HTTP
 
 Every reply is JSON; an error is `{"error", "field"?, "choices"?, "problems"?, "quality"?}` with status 400, 404, 409, 415 or 500.
@@ -207,11 +228,11 @@ Every reply is JSON; an error is `{"error", "field"?, "choices"?, "problems"?, "
 | POST /api/datasets | `{name, symbol, clock?, spread_unit?, written?, columns}` -> dataset without its bars |
 | GET /api/datasets/ID/bars?step=S | `{time, open, high, low, close, volume}` |
 | POST /api/check | `{strategy: {file} or {text}, dataset?}` -> `{name, params, defaults, uses_kronos, horizons, forecasts, seconds}` |
-| POST /api/jobs | `{kind, dataset, strategy: {file} or {text}, costs, sizing, kronos, equity}`, or `{kind: "holdout", run}` -> `{id}`; 409 while one runs |
+| GET /api/datasets/ID/accuracy?step=S | `{run}`: the last test of Kronos on this file with the model and settings in use, or null |
+| POST /api/jobs | `{kind: "study", dataset, strategy: {file} or {text}, costs, sizing, kronos, equity}`, `{kind: "holdout", run}` or `{kind: "accuracy", dataset, step?}` -> `{id}`; 409 while one runs |
 | GET /api/jobs/ID | `{id, kind, state: "running" / "done" / "failed" / "cancelled", stage, done, total, seconds_left, error, problems, run}` |
 | POST /api/jobs/ID/cancel | the same; the job stops at its next step |
 | GET /api/runs | `[{id, created, kind, name, symbol, step, verdict, trades, expectancy_r, growth, max_drawdown}]` |
-| GET /api/runs/ID | the run result |
+| GET /api/runs/ID | the run result, or the test of Kronos |
 | GET /api/runs/ID/forecast/N | `{signal, times, low, mid, high, paths}`: what Kronos said at the signal of trade N, from the store |
 | POST /api/compare | `{runs: [id]}` -> `{runs, day, curves, correlation}`: accounts on shared days, correlation of daily returns |
-| GET /api/paper, POST /api/paper | sessions; `{action: "start" / "bars" / "stop" / "kill" / "resume", ...}` |

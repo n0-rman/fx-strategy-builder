@@ -2,7 +2,7 @@
    results in tabs and its trades on the chart. There is one chart for both: paint() gives it the prices and the overlays of the tool in front. */
 import {OFFLINE, about, api, html, lbl, remember, remembered, scrollBoxes, span, whole} from './common.js';
 import {bring, overlay, put} from './chart.js';
-import {adopt, prices, problem, ready, refuse, stamp, start} from './inputs.js';
+import {adopt, known, prices, problem, ready, refuse, stamp, start} from './inputs.js';
 import * as show from './results.js';
 
 const MAX_CONTEXT = 1024;                            /* bars sent to the forecast server, at most */
@@ -10,7 +10,8 @@ const TABS = {performance: 'Performance', trades: 'Trades', robustness: 'Robustn
 const shows = {};                                    /* the price file each tool shows; a tool that has none yet shows the other one's */
 const head = {forecaster: {title: 'No forecast yet', status: ''}, backtester: {title: 'No backtest yet', status: ''}};
 let live = null, asked = 0, waiting = false;         /* the forecast on screen; how often one was asked for, and whether one is on its way */
-let run = null, log = [], job = null;                /* the run on screen, the list of all runs, the id of the run in progress */
+let record = null;                                   /* how good Kronos was on the prices of the forecast, if that was tested */
+let run = null, log = [], job = null;                /* the run on screen, the list of all runs, the job in the background: {id, who started it} */
 let inputs = null;                                   /* the inputs the run belongs to; null when the page holds others */
 let tab = 'performance', wanted = {}, rows = null;   /* the open tab, the trade filters and the trades they leave */
 let chosen = null;                                   /* the trade shown with its levels */
@@ -31,13 +32,14 @@ function paint(animate) {
   $('#print').hidden = !run;
   $('#back').hidden = !file && !run && !job;
   stale();
-  if (tool === 'forecaster') $('#said').innerHTML = live ? show.forecast(live, file.dec) : waiting ? '' : html`<p>${hint(file)}</p>`;
+  if (tool === 'forecaster') said(file);
   if (!file || view !== 'workspace') return;
   if (!put(file)) return say(tool, 'The chart did not load. Reload the page.');
   const past = tool === 'backtester' && chosen?.said;            /* what Kronos said at the chosen trade; otherwise the live forecast keeps its place */
   if (tool === 'forecaster') overlay({forecast: live}, animate);
   else overlay({trades: rows, chosen, forecast: past || (file === shows.forecaster ? live : null), quiet: !past});
 }
+const said = file => { $('#said').innerHTML = live ? show.forecast(live, file.dec, record) : waiting ? '' : html`<p>${hint(file)}</p>`; };
 const hint = file => !file ? 'Press "Edit inputs", load prices and run the forecast. It then appears here and in the chart.'
   : file.step > FSTEP ? `It needs bars of ${span(FSTEP)} or finer. These prices have bars of ${span(file.step)}.`
     : 'Choose how far ahead to look. The forecast then appears here and in the chart.';
@@ -57,6 +59,7 @@ const verdict = content => { $('#verdict').innerHTML = html`<div class="stack">$
 async function forecast() {
   const {c, step, title} = shows.forecaster, mine = ++asked, made = stamp('forecaster'), need = Math.ceil(MAX_CONTEXT * Math.max(FSTEP, step) / Math.max(1, step));
   horizon();
+  recall();
   if (step > FSTEP) return;
   waiting = true;
   say('forecaster', 'Working out the forecast ...', title);
@@ -77,64 +80,101 @@ function horizon() {
   $('#horizon').innerHTML = html`${[...$('#days').options].map(o => html`<button data-days="${o.value}" aria-pressed="${o.selected}">${o.text}</button>`)}`;
 }
 
+/* The track record: Kronos asked at many moments of the past, on the prices of the forecast. The server remembers it. */
+const UNREADY = 'These prices cannot be tested yet. "Edit inputs" says what is missing.';
+async function recall() {
+  const file = shows.forecaster, data = await known(file);
+  const reply = data && await api(`datasets/${data.id}/accuracy?step=${FSTEP * 60}`).catch(() => null);
+  if (file !== shows.forecaster) return;
+  record = reply?.run;
+  witness(!data && UNREADY);
+  if (tool === 'forecaster') said(file);
+}
+function witness(trouble) {
+  if (job?.who === 'forecaster') return;
+  $('#record').hidden = !(shows.forecaster?.step <= FSTEP);
+  $('#record').innerHTML = show.record(record, trouble);
+  scrollBoxes();
+}
+async function test() {
+  const data = await known(shows.forecaster);
+  if (!data) return witness(UNREADY);
+  try { await testing((await api('jobs', {kind: 'accuracy', dataset: data.id, step: FSTEP * 60})).id); } catch (e) { witness(e.message); }
+}
+async function testing(id) {
+  $('#record').hidden = false;
+  const {state, error} = await finish(id, 'forecaster', $('#record'), show.question);
+  if (state === 'done' && shows.forecaster) return recall();
+  witness(state === 'cancelled' ? 'Cancelled. The forecasts it had finished are kept, so a new test starts further on.' : error);
+}
+
+/* ---------- the job in the background: one at a time, whichever tool started it ---------- */
+/* Shows in `box` how far it is until it is over, and returns how it ended. */
+async function finish(id, who, box, heading) {
+  const going = $(`#tools a[href="#/${who}"] small`);
+  job = {id, who};
+  box.innerHTML = html`<div class="stack">${heading}<p></p><progress aria-label="Progress"></progress><p class="mut"></p><button class="btn ghost" data-cancel>Cancel</button></div>`;
+  const [stage, left] = box.querySelectorAll('p'), bar = box.querySelector('progress');
+  let reply;
+  do {
+    try { reply = await api('jobs/' + id); } catch (e) {
+      reply = e.offline ? {state: 'running', lost: true} : {state: 'failed', error: e.message};
+    }
+    if (reply.state !== 'running') break;
+    const {done, total, seconds_left: seconds} = reply;
+    if (!reply.lost) stage.textContent = reply.stage + (total ? `: ${whole(done)} of ${whole(total)}` : '');
+    if (total) Object.assign(bar, {max: total, value: done}); else if (!reply.lost) bar.removeAttribute('value');
+    left.textContent = reply.lost ? OFFLINE + ' I keep trying.' : seconds == null ? '' : about(seconds) + ' left for this step';
+    if (!reply.lost) going.textContent = total ? Math.floor(done / total * 100) + '%' : '';
+    await wait(1000);
+  } while (true);
+  job = null;
+  going.textContent = '';
+  return reply;
+}
+async function resume(id) {                          /* a job that was started in another window or before a reload */
+  const {kind} = id ? await api('jobs/' + id).catch(() => ({})) : {};
+  if (!kind || job) return;
+  if (kind === 'accuracy') return testing(id);
+  say('backtester', '', 'Run in progress');
+  follow(id);
+}
+
 /* ---------- runs ---------- */
 let busy = false;
 async function launch() {
   const mine = tool;
   if (busy) return;
-  if (mine === 'backtester' && job) return refuse({message: 'A run is still going. Go back to the workspace to wait for it or to cancel it.'});
+  if (mine === 'backtester' && job) return refuse({message: job.who === mine ? 'A run is still going. Go back to the workspace to wait for it or to cancel it.'
+    : 'The test of Kronos is still going. Wait for it in the Forecaster, or cancel it there.'});
   busy = $('#run').ariaBusy = true;
   try {
     const wish = await ready();
     if (!wish) return;
     const id = wish.body && (await api('jobs', wish.body)).id;       /* refused inputs are shown before the page changes */
-    if (mine === 'forecaster' && shows.forecaster !== draft.file) live = null;
+    if (mine === 'forecaster' && shows.forecaster !== draft.file) { live = record = null; $('#record').hidden = job?.who !== mine; }
     shows[mine] = draft.file;
     if (id) { say(mine, '', wish.title); inputs = stamp(mine); follow(id); }
     if (!id) forecast();
     go(mine + '/workspace');
   } catch (e) {
     refuse(e);
-    if (e.status === 409) attach();
+    if (e.status === 409) resume((await api('setup').catch(() => ({}))).job);
   } finally { busy = $('#run').ariaBusy = false; }
 }
-async function attach() {                            /* to a run that was started in another window */
-  const setup = await api('setup').catch(() => ({}));
-  if (setup.job && !job) resume(setup.job);
-}
-function resume(id) {
-  say('backtester', '', 'Run in progress');
-  follow(id);
-}
 async function follow(id) {
-  job = id;
   [run, rows, chosen, wanted] = [null, null, null, {}];
   say('backtester', 'Backtest running ...');
-  verdict(html`<h2 class="word">Backtest running</h2><p id="stage"></p><progress id="bar" aria-label="Progress"></progress><p id="left" class="mut"></p><button class="btn ghost" data-cancel>Cancel</button>`);
+  const over = finish(id, 'backtester', $('#verdict'), html`<h2 class="word">Backtest running</h2>`);
   results();
   caption();
   paint();
-  let reply;
-  do {
-    try { reply = await api('jobs/' + id); } catch (e) {
-      reply = e.offline ? {state: 'running', lost: true} : {state: 'failed', error: e.message};
-    }
-    if (reply.state === 'running') { progress(reply); await wait(1000); }
-  } while (reply.state === 'running');
-  job = null;
-  $('#going').textContent = '';
+  const reply = await over;
   if (reply.state === 'done') return openRun(reply.run);
   say('backtester', '');
   if (reply.state === 'cancelled') verdict(state('Cancelled', 'Nothing was added to the runs. The forecasts Kronos had finished are kept, so a new run starts further on.'));
   else verdict(state('The run stopped', reply.error, reply.problems && html`<ul class="checks">${reply.problems.map(p => html`<li class="no"><b>fix</b><span>${problem(p)}</span></li>`)}</ul>`));
   results();
-}
-function progress({stage, done, total, seconds_left: left, lost}) {
-  if (lost) { $('#left').textContent = OFFLINE + ' I keep trying.'; return; }
-  $('#stage').textContent = stage + (total ? `: ${whole(done)} of ${whole(total)}` : '');
-  if (total) Object.assign($('#bar'), {max: total, value: done}); else $('#bar').removeAttribute('value');
-  $('#left').textContent = left == null ? '' : about(left) + ' left for this step';
-  $('#going').textContent = total ? Math.floor(done / total * 100) + '%' : '';                    /* on the tab, for whoever is in the other tool */
 }
 async function openRun(id, old) {
   let next, file;
@@ -160,7 +200,7 @@ async function openRun(id, old) {
 /* ---------- results in tabs ---------- */
 function results() {
   const names = Object.keys(TABS).filter(name => run || name === 'runs');
-  $('#results').hidden = !!job || !run && !log.length;
+  $('#results').hidden = job?.who === 'backtester' || !run && !log.length;
   if (!names.includes(tab)) tab = names[0];
   $('#results').innerHTML = html`<div class="tabs" role="tablist" aria-label="Results">${names.map(name =>
     html`<button role="tab" id="t-${name}" aria-controls="panel" data-tab="${name}">${TABS[name]}</button>`)}</div><div id="panel" role="tabpanel" class="stack"></div>`;
@@ -272,7 +312,8 @@ $('[data-view=workspace]').addEventListener('click', e => {
   const on = name => e.target.closest(`[data-${name}]`), hit = name => on(name)?.dataset[name];
   if (on('run')) launch();
   if (on('adopt')) adopt(run).then(() => { inputs = stamp('backtester'); go('backtester/inputs'); }, e => say('backtester', e.message));
-  if (on('cancel')) { on('cancel').textContent = 'Cancelling ...'; api(`jobs/${job}/cancel`, {}).catch(e => say('backtester', e.message)); }
+  if (on('cancel')) { on('cancel').textContent = 'Cancelling ...'; api(`jobs/${job.id}/cancel`, {}).catch(e => say('backtester', e.message)); }
+  if (on('test')) test();
   if (on('tab')) open(hit('tab'));
   if (on('open')) openRun(hit('open'), true).then(() => { scrollTo(0, 0); $('#title').focus(); });
   if (on('trade')) choose(+hit('trade'));
@@ -310,6 +351,6 @@ paint();
 const setup = await start();
 log = await api('runs').catch(() => []);
 results();
-if (draft.file && !shows.forecaster) { shows.forecaster = draft.file; say('forecaster', '', draft.file.title); paint(); }     /* the page was reloaded */
+if (draft.file && !shows.forecaster) { shows.forecaster = draft.file; say('forecaster', '', draft.file.title); paint(); recall(); }     /* the page was reloaded */
 if (setup?.job) resume(setup.job);
 else if (log.some(r => r.id === remembered('fx_run'))) openRun(remembered('fx_run'), true);

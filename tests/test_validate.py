@@ -43,7 +43,8 @@ CONTRACT = {                                            # the run result of docs
     "baselines.buy_hold": "growth sharpe max_drawdown",
     "stress": "factor expectancy_r total_r growth trades edge_over_costs",
     "deflated": "value attempts effective luck_sharpe note", "holdout": "state first last note run",
-    "verdict": "word text reasons", "verdict.reasons": "ok text"}
+    "breakdowns": "name chance note rows", "breakdowns.rows": "label trades win_rate expectancy_r total_r",
+    "features": "name low middle high correlation chance", "verdict": "word text reasons", "verdict.reasons": "ok text"}
 
 
 class Rule:
@@ -265,7 +266,7 @@ def test_every_number_of_a_study_by_hand(store):
     assert prices == [pytest.approx([100.01, 102.01, 99.01, 102.01]), pytest.approx([100, 98, 101, 98])]
     assert trades[0]["risk"] == pytest.approx(100) and trades[4]["risk"] == pytest.approx(balances[4] / 100)
     assert trades[0]["horizon"] is trades[0]["forecast"] is None
-    weekday = validate.WEEKDAYS[int((data.trading_days(bars.utc[[signal[0] + 1]])[0] + 3) % 7)]
+    weekday = data.WEEKDAYS[int((data.trading_days(bars.utc[[signal[0] + 1]])[0] + 3) % 7)]
     assert trades[0]["weekday"] == weekday and trades[0]["session"] in data.SESSIONS
 
     # Buying with the whole account at 100.01 and selling at 100: the spread is all that is lost.

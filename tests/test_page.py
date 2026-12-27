@@ -1,7 +1,7 @@
 """The page in a real browser, on the real server with invented prices and a stand-in for the model.
 
 Both tools share one chart. It stays as the person left it while everything around it changes."""
-import shutil, threading
+import shutil, threading, time
 from datetime import datetime, timezone
 from functools import partial
 
@@ -162,6 +162,21 @@ def pick(page, n):
     return where(page)
 
 
+def judge_kronos(page):
+    """Presses "Test Kronos" and returns the answer as the server keeps it."""
+    page.until("$('[data-test]')")
+    page.click("[data-test]")
+    page.until("$('#record .ranks')")
+    newest = server.api.setup(None)["datasets"][0]["id"]
+    return server.api.record({"step": "1800"}, newest)["run"]
+
+
+def reload(page):
+    """The new page, not the old one that is still there for a moment."""
+    page.js("window.old = true; location.reload()")
+    page.until("!window.old && document.readyState === 'complete'")
+
+
 def tab(page, name):
     page.click(f"#tools a[href='#/{name}']")
     settled(page)
@@ -244,8 +259,8 @@ def test_an_older_run_on_the_same_prices_changes_only_what_is_marked(page):
 
 def test_after_a_reload_the_run_and_its_prices_are_there_again(page, prices):
     backtest(page)
-    page.js("location.reload()")
-    page.until("window.seen?.set && $('#title')?.textContent === 'EURUSD M30, ema_cross_kronos_both'")
+    reload(page)
+    page.until("seen.set && $('#title').textContent === 'EURUSD M30, ema_cross_kronos_both'")
     first = where(page)
     assert (first["charts"], first["set"]) == (1, 1)
     page.click("#edit")
@@ -307,6 +322,38 @@ def test_pointing_at_a_candle_moves_nothing(page):
     assert where(page) == first
 
 
+def test_the_track_record_of_kronos(page, monkeypatch):
+    """Offered below the chart, worked out in the background, and there again whenever these prices are."""
+    first, said = where(page), lambda: page.js("$('#said').textContent")
+    assert "Measured on EURUSD with 618 forecasts" in said()
+    page.until("!$('#record').hidden && $('[data-test]')")
+    with monkeypatch.context() as patch:
+        patch.setattr(signals, "predict_paths", lambda *given, **more: (time.sleep(.05), random_walks(*given, **more))[1])
+        page.click("[data-test]")
+        page.until("/Asking Kronos: [1-9]/.test($('#record').textContent)")
+        assert page.js("$('#record h2').textContent") == "How good is Kronos on these prices?" and where(page) == first
+        tab(page, "backtester")
+        page.until("/^[1-9]\\d?%$/.test($('#tools a[href*=forecaster] small').textContent)")
+        page.click("#run")                                               # one job at a time, and the page says which one it is
+        assert "test of Kronos is still going" in page.js("$('#refused').textContent")
+        tab(page, "forecaster")
+        page.click("#record [data-cancel]")
+        page.until("/Cancelled/.test($('#record').textContent)")
+        assert page.js("$('#tools small').textContent") == "" and "618" in said()
+    record = judge_kronos(page)                                          # 4,800 bars are not locked, 480 come before the first
+    assert record["forecasts"] == 89 and f"{record['verdict']['word']}. 89 forecasts" in page.js("$('#record').textContent")
+    assert "Measured on these prices with 89 forecasts" in said()
+    assert all(r["text"] in said() for r in record["verdict"]["reasons"])
+    share = page.js("[...$$('#record .data')[0].rows].slice(1, -1).map(r => r.cells[2].textContent)")
+    assert share == [f"{s['inside'] * 100:.0f}%" for s in record["horizons"]]
+    assert page.js("$$('.ranks figure').length") == len(record["horizons"]) and where(page) == first
+    tab(page, "backtester")
+    assert page.js("$('#results').hidden || !$('#panel').textContent.includes('Kronos on')")
+    tab(page, "forecaster")
+    reload(page)
+    page.until("seen.set && $('#record .ranks')")
+
+
 def test_a_forecast_is_drawn_from_left_to_right_in_place(page):
     first = where(page)
     page.calm(False)
@@ -342,6 +389,9 @@ def test_back_and_forward_keep_the_tool_and_its_view(page):
 def test_nothing_is_wider_than_the_screen_and_the_chart_has_one_place(page, width, height):
     page.resize(width, height, phone=width < 1000)
     try:
+        page.until("!$('#record').hidden")
+        if page.js("$('[data-test]')"):
+            judge_kronos(page)
         boxes = []
         for address in ("forecaster/inputs", "backtester/inputs", "forecaster/workspace", "backtester/workspace"):
             page.js(f"go('{address}')"); settled(page)

@@ -23,6 +23,7 @@ LIMITS = {"pip": (1e-6, 10), "spread": (0, 1000), "slippage": (0, 100), "commiss
           "vol_target": (0.01, 1), "max_leverage": (1, 500), "equity": (100, 1e9), "written": (0, 1e11)}
 CHOICES = {"kind": ("risk", "volatility"), "file_spread": (True, False)}
 SHOWN = "name", "text", "params", "defaults", "uses_kronos"
+HORIZONS = 1, 3, 6, 12, 24, 48                          # bars ahead at which Kronos is judged
 
 
 class Refused(ValueError):
@@ -104,8 +105,12 @@ def settings(default, given):
 
 
 def at_step(bars, step):
-    """The bars at the timeframe of a strategy; None takes them as they are."""
-    return bars if step in (None, bars.step) else resample(bars, step)
+    """The bars at another timeframe, in seconds; nothing given takes them as they are."""
+    if step in (None, "", bars.step):
+        return bars
+    if not str(step).isdecimal():
+        raise Refused("`step` is a number of seconds, for example 1800.")
+    return resample(bars, int(step))
 
 
 class Api:
@@ -116,7 +121,8 @@ class Api:
         self.job, self.guard = None, threading.Lock()
         self.routes = [
             ("GET", "/api/setup", self.setup), ("POST", "/api/datasets", self.add_dataset),
-            ("GET", r"/api/datasets/(\w+)/bars", self.bars), ("POST", "/api/check", self.check),
+            ("GET", r"/api/datasets/(\w+)/bars", self.bars), ("GET", r"/api/datasets/(\w+)/accuracy", self.record),
+            ("POST", "/api/check", self.check),
             ("POST", "/api/jobs", self.start), ("GET", r"/api/jobs/(\w+)", self.watch),
             ("POST", r"/api/jobs/(\w+)/cancel", self.cancel), ("GET", "/api/runs", self.runs),
             ("GET", r"/api/runs/(\w+)", self.run), ("GET", r"/api/runs/(\w+)/forecast/(\d+)", self.replay),
@@ -163,10 +169,7 @@ class Api:
         return dataset
 
     def bars(self, query, key):
-        dataset, step = self.dataset(key), query.get("step", "")
-        if step and not step.isdecimal():
-            raise Refused("`step` is a number of seconds, for example 1800.")
-        bars = at_step(dataset.bars, int(step) if step else None)
+        bars = at_step(self.dataset(key).bars, query.get("step"))
         return {name: getattr(bars, name) for name in ("time", "open", "high", "low", "close", "volume")}
 
     def strategy(self, asked):
@@ -196,7 +199,7 @@ class Api:
     # ---- the job in the background
 
     def start(self, body):
-        kinds = {"study": self.plan_study, "holdout": self.plan_holdout}
+        kinds = {"study": self.plan_study, "holdout": self.plan_holdout, "accuracy": self.plan_accuracy}
         plan = kinds.get(str(body.get("kind")))
         if not plan:
             raise Refused(f"`kind` must be one of {', '.join(kinds)}.")
@@ -259,10 +262,13 @@ class Api:
         strategy = self.strategy(spec["strategy"])
         if strategy.text != spec["strategy"]["text"]:
             raise Refused(f"{strategy.file} has changed since this run. Start a new run with the new version.", 409)
-        bars = at_step(self.dataset(spec["dataset"]).bars, spec["step"])
-        kronos = spec["kronos"] and Kronos(bars, KronosSettings(**spec["kronos"]), self.store, self.model, self.lock,
-                                           partial(progress, "Asking Kronos"))
+        bars, kronos = self.prices(spec, progress)
         return bars, strategy, Costs(**spec["costs"]), Sizing(**spec["sizing"]), kronos, self.store, spec["equity"]
+
+    def prices(self, spec, progress):
+        bars = at_step(self.dataset(spec["dataset"]).bars, spec["step"])
+        return bars, spec["kronos"] and Kronos(bars, KronosSettings(**spec["kronos"]), self.store, self.model, self.lock,
+                                               partial(progress, "Asking Kronos"))
 
     def study(self, spec, progress):
         tools = self.tools(spec, progress)
@@ -283,8 +289,38 @@ class Api:
         spec = {**run["spec"], **self.versions(bool(run["spec"]["kronos"])), "study": run["id"]}
         return self.keep("holdout", spec, result)
 
+    def plan_accuracy(self, body):
+        """How good forecasts like the live ones would have been on a price file."""
+        bars, asked = self.question(body.get("dataset"), body.get("step"))
+        validate.judged(bars, self.store)
+        return partial(self.accuracy, {**asked, **self.versions(True)})
+
+    def question(self, key, step):
+        """The bars and the spec of a test of Kronos, with the model and the settings of the live forecaster."""
+        dataset = self.dataset(key)
+        bars = at_step(dataset.bars, step)
+        return bars, {"dataset": dataset.id, "step": bars.step, "kronos": asdict(KronosSettings()),
+                      "horizons": list(HORIZONS), "model": fingerprint(self.model)}
+
+    def record(self, query, key):
+        """The last test of Kronos on a price file. One of another model or with other settings does not count."""
+        _, asked = self.question(key, query.get("step"))
+        for run in self.store.runs():
+            if run["kind"] == "accuracy" and run["summary"]["dataset"] == key:
+                found = self.run(None, run["id"])
+                if asked.items() <= found["spec"].items():
+                    return {"run": found}
+        return {"run": None}
+
+    def accuracy(self, spec, progress):
+        (bars, kronos), dataset = self.prices(spec, progress), self.dataset(spec["dataset"])
+        result = research.accuracy(bars, kronos, spec["horizons"], *validate.judged(bars, self.store), progress)
+        summary = {"name": "Kronos", "symbol": bars.symbol, "step": bars.step, "verdict": result["verdict"]["word"],
+                   "dataset": dataset.id, "forecasts": result["forecasts"]}
+        return self.store.save_run("accuracy", spec, summary, clean({**result, "data": about(dataset)}))
+
     def keep(self, kind, spec, result):
-        """Puts a finished run into the research log and returns its id."""
+        """Puts a finished backtest into the research log and returns its id."""
         net, daily, dataset = result["figures"]["net"], result.pop("daily", None), self.dataset(spec["dataset"])
         summary = {"name": spec["strategy"]["name"], "symbol": dataset.symbol, "step": spec["step"],
                    "verdict": result["verdict"]["word"], "basis": result["basis"],
@@ -294,7 +330,9 @@ class Api:
     # ---- the research log
 
     def runs(self, _):
-        return [{**{k: r[k] for k in ("id", "created", "kind")}, **r["summary"]} for r in self.store.runs()]
+        """The backtests, newest first. A test of Kronos belongs to its price file, see `record`."""
+        return [{**{k: r[k] for k in ("id", "created", "kind")}, **r["summary"]} for r in self.store.runs()
+                if r["kind"] != "accuracy"]
 
     def run(self, _, key):
         run = self.store.run(key)
@@ -305,7 +343,7 @@ class Api:
     def replay(self, _, key, n):
         """What Kronos said when it decided trade `n`, read back from the store and never worked out again."""
         run = self.run(None, key)
-        trade = next((t for t in run["trades"] if t["n"] == int(n)), None)
+        trade = next((t for t in run.get("trades", []) if t["n"] == int(n)), None)
         closes = self.store.get(trade["forecast"]) if trade and trade["forecast"] else None
         if closes is None:
             raise Refused("There is no stored forecast for this trade.", 404)
@@ -319,4 +357,7 @@ class Api:
         keys = body.get("runs")
         if not isinstance(keys, list) or not 2 <= len(set(map(str, keys))) == len(keys) <= 6:
             raise Refused("Choose two to six different runs.")
-        return {"runs": keys, **research.compare([self.run(None, str(key)) for key in keys])}
+        runs = [self.run(None, str(key)) for key in keys]
+        if any(run["kind"] == "accuracy" for run in runs):
+            raise Refused("Only backtests can be compared.")
+        return {"runs": keys, **research.compare(runs)}

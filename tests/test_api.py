@@ -379,6 +379,66 @@ def test_a_python_strategy_that_looks_ahead_is_stopped(api, root):
     assert get(api, "runs") == []
 
 
+# ---------- how good Kronos is ----------
+
+def test_kronos_is_tested_on_a_price_file(api):
+    data, asked = post(api, "datasets", **FILE)["id"], []
+    api.store.put, put = lambda key, closes: (asked.append(closes.shape), put(key, closes)), api.store.put
+    assert get(api, f"datasets/{data}/accuracy") == {"run": None}
+    run = get(api, f"runs/{finished(api, post(api, 'jobs', kind='accuracy', dataset=data)['id'])['run']}")
+    assert run["kind"] == "accuracy" and run["data"] == post(api, "datasets", **FILE)
+    assert {k: run["spec"][k] for k in ("dataset", "step", "kronos", "horizons", "model")} == {
+        "dataset": data, "step": HOUR, "kronos": asdict(KronosSettings()), "horizons": [1, 3, 6, 12, 24, 48],
+        "model": signals.fingerprint(FAKE)}
+    assert [s["h"] for s in run["horizons"]] == run["spec"]["horizons"] and asked == [(20, 48)] * run["forecasts"]
+    first, last = validate.judged(api.store.dataset(data).bars, api.store)
+    times = FILE["columns"]["time"]                                        # this file is in UTC
+    assert times[first] == validate.CLEAN == run["first"] and run["last"] < times[last]
+    assert run["verdict"]["word"] == "No better than chance" and run["forecasts"] > 100
+    assert api.store.holdout("EURUSD") is None                             # looking at Kronos locks nothing
+    assert get(api, f"datasets/{data}/accuracy") == get(api, f"datasets/{data}/accuracy", step=str(HOUR)) == {"run": run}
+    assert get(api, f"datasets/{data}/accuracy", step=str(4 * HOUR)) == {"run": None}
+    assert get(api, "runs") == []                                          # the list of the Backtester
+    asked.clear()
+    again = get(api, f"runs/{finished(api, post(api, 'jobs', kind='accuracy', dataset=data)['id'])['run']}")
+    assert again["horizons"] == run["horizons"] and asked == []            # the forecasts were remembered
+
+
+def test_a_test_of_another_model_or_file_does_not_count(api, monkeypatch):
+    data, other = (post(api, "datasets", **{**FILE, "columns": prices(seed)})["id"] for seed in (0, 1))
+    run = finished(api, post(api, "jobs", kind="accuracy", dataset=data)["id"])["run"]
+    asked = lambda key: (get(api, f"datasets/{key}/accuracy")["run"] or {}).get("id")
+    assert (asked(data), asked(other)) == (run, None)
+    trained = torch.nn.Linear(2, 1), torch.nn.Linear(1, 1)
+    monkeypatch.setattr(api, "model", trained)
+    assert asked(data) is None
+    monkeypatch.setattr(api, "model", FAKE)
+    monkeypatch.setattr("terminal.api.KronosSettings", lambda: KronosSettings(history=120))
+    assert asked(data) is None
+    monkeypatch.undo()
+    assert asked(data) == run
+
+
+def test_kronos_is_not_tested_on_the_locked_prices(api):
+    study(api)
+    lock, data = api.store.holdout("EURUSD"), get(api, "setup")["datasets"][0]["id"]
+    run = get(api, f"runs/{finished(api, post(api, 'jobs', kind='accuracy', dataset=data, step=4 * HOUR)['id'])['run']}")
+    assert run["spec"]["step"] == 4 * HOUR and run["last"] < lock["first"]
+
+
+def test_a_test_of_kronos_that_cannot_be_done(api):
+    data = post(api, "datasets", **FILE)["id"]
+    assert "number of seconds" in post(api, "jobs", 400, kind="accuracy", dataset=data, step="1h")["error"]
+    assert "cannot be joined" in post(api, "jobs", 400, kind="accuracy", dataset=data, step=1800)["error"]
+    assert post(api, "jobs", 404, kind="accuracy")["field"] == "data"
+    old = post(api, "datasets", **{**FILE, "columns": prices(start=1_577_836_800, years=2)})["id"]
+    assert "newer prices" in post(api, "jobs", 400, kind="accuracy", dataset=old)["error"]
+    run = get(api, f"runs/{finished(api, post(api, 'jobs', kind='accuracy', dataset=data)['id'])['run']}")["id"]
+    assert get(api, f"runs/{run}/forecast/1", 404)["error"]
+    assert "Only backtests" in post(api, "compare", 400, runs=[run, study(api)["id"]])["error"]
+    assert "Only a backtest" in post(api, "jobs", 400, kind="holdout", run=run)["error"]
+
+
 # ---------- the locked prices, comparing ----------
 
 def test_the_locked_prices_are_opened_once(api):

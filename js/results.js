@@ -6,17 +6,41 @@ const middle = list => list.length ? [...list].sort((a, b) => a - b)[list.length
 export const title = run => `${run.data.symbol} ${lbl(run.spec.step / 60)}, ${run.strategy.name}`;
 
 /* ---------- the live forecast ---------- */
-/* How good these forecasts are was measured on 27 December 2026: 618 forecasts for EURUSD on half-hour bars, July 2024 to December 2026, 100 bars of history. */
+/* What is said about every other price file was measured on 27 December 2026, on half-hour bars and with 100 bars of history. */
+const EURUSD = ['The direction was right 47% to 53% of the time. A coin does as well.',
+  'After one day the price was inside the range 31% of the time. It should be about 73%.'].map(text => ({ok: false, text}));
 const weekday = t => new Date(t * 1000).toUTCString().slice(0, 3) + when(t).slice(10);
-export function forecast(f, dec) {
+export function forecast(f, dec, record) {
   const end = f.times.length - 1, a_day = 1440 / f.step, days = f.times.length / a_day, price = v => v.toFixed(dec);
   const steps = days > 1 ? Array.from({length: days}, (_, i) => (i + 1) * a_day) : [1, 2, 3, 4].map(q => q * a_day / 4);
   return html`<h2 class="word">${price(f.low[end])} to ${price(f.high[end])}</h2>
     <p>8 of 10 simulated prices are in this range after ${span(days * 1440)}. The middle is ${price(f.mid[end])}, ${change(f.mid[end] / f.from.value - 1, 2)} from the last price.</p>
-    <ul class="checks"><li class="no"><b>fail</b><span>On EURUSD the direction was right 47 to 53% of the time. A coin does as well.</span></li>
-      <li class="no"><b>fail</b><span>After one day the price was inside the range 31% of the time. It should be about 73%.</span></li>
-      <li><b>note</b><span>Measured on 618 forecasts from July 2024 to December 2026, after the training of the model ended.</span></li></ul>
+    <div><h3>How far to trust it</h3><p class="mut small">${record ? `Measured on these prices with ${whole(record.forecasts)} forecasts in the past.`
+      : 'Measured on EURUSD with 618 forecasts, from July 2024, when the training of the model had ended, to December 2026.'}</p></div>
+    ${reasons(record ? record.verdict.reasons : EURUSD)}
     ${table('On the way there, on the clock of your file', ['', 'Low', 'Middle', 'High'], steps.map(n => [weekday(f.times[n - 1] + f.step * 60), price(f.low[n - 1]), price(f.mid[n - 1]), price(f.high[n - 1])]), {cls: 'slim'})}`;
+}
+
+/* How good Kronos is on one price file: the offer to test it, or the answer, its figures and a picture of where the prices ended. */
+export const question = html`<h2>How good is Kronos on these prices?</h2>`;
+export function record(r, trouble) {
+  if (!r) return html`<div class="stack">${question}<p>This asks it for up to 1,000 forecasts in the past, one after the other, and compares each with what the price really did. It takes a few minutes. You can go on working meanwhile.</p>
+    ${trouble && html`<p class="bad" role="alert">${trouble}</p>`}<button class="btn ghost" data-test>Test Kronos</button></div>`;
+  const {luck, samples, forecasts: n, horizons: all} = r, after = all.map(s => span(s.h * r.spec.step / 60));
+  const even = n / (samples + 1), top = Math.max(3 * even, ...all.flatMap(s => s.ranks)), outside = s => (s.ranks[0] + s.ranks[samples]) / n;
+  const guess = Object.assign(['Honest guess', `50% ± ${share(luck.direction, 0)}`, `${share(r.should, 0)} ± ${share(luck.inside, 0)}`, '1.00', '1.00', `0 ± ${num(luck.correlation)}`], {cls: 'ref'});
+  return html`<div class="stack">${question}<p><b>${r.verdict.word}.</b> ${r.verdict.text} From ${period(r.first, r.last)}.</p></div>
+    <div class="sets"><div>${table(html`<b>By distance</b>The last row is an honest guess: no change, within a range as wide as the usual moves.`,
+      ['', 'Direction right', 'Price in the range', 'Error of the middle', 'Error of the range', 'Correlation'],
+      [...all.map((s, i) => [after[i], share(s.direction, 0), share(s.inside, 0), num(s.error), num(s.whole), signed(s.correlation)]), guess],
+      {cls: 'heads', note: `A range between so few paths holds ${share(r.should, 0)} of the prices when it is honest, not 80%. Errors are compared with those of the guess: above 1.00 is worse. Correlation: did more come where it expected more? 1 is always, 0 is luck.`})}</div>
+    <div>${table(html`<b>By the chance it gave a rise</b>How often the price then rose, and below it the number of forecasts.`, ['It said', ...after],
+      all[0].chances.map((c, k) => [`${num(c.from * 100, 0)} to ${share(c.to, 0)}`, ...all.map(({chances: {[k]: x}}) => html`<span class="${x.forecasts < 30 && 'mut'}">${share(x.rose, 0)}</span><small>${whole(x.forecasts)}</small>`)]),
+      {cls: 'heads', note: 'If it knew something, the numbers would grow from top to bottom. Grey: fewer than 30 forecasts, too few to say anything.'})}</div></div>
+    <div><h3>Where the price ended among the ${samples} simulated ones</h3>
+      <p class="mut small">The first bar counts prices below all of them, the last bar prices above all. With honest ranges every bar would reach the dashed line and ${share(2 / (samples + 1), 0)} would end outside. High ends mean that Kronos was too sure.</p>
+      <div class="ranks">${all.map((s, i) => html`<figure><svg viewBox="0 0 ${samples + 1} 1" preserveAspectRatio="none" aria-hidden="true"><path d="${s.ranks.map((k, x) => `M${x + .1} 1V${+(1 - k / top).toFixed(4)}h.8V1`).join('')}"/><path class="even" d="M0 ${+(1 - even / top).toFixed(4)}H${samples + 1}"/></svg>
+        <figcaption>${after[i]}<small>${share(outside(s), 0)} outside</small></figcaption></figure>`)}</div></div>`;
 }
 
 /* ---------- verdict ---------- */
@@ -49,8 +73,8 @@ function figures(run, rows, caption) {
 }
 const pickFigures = (...labels) => FIGURES.filter(([label]) => labels.includes(label));
 
-const checks = (run, reasons = run.verdict.reasons) => html`<ul class="checks">${reasons.map(r => html`<li class="${r.ok === false ? 'no' : ''}"><b>${r.ok ? 'pass' : r.ok === false ? 'fail' : 'n/a'}</b><span>${r.text}</span></li>`)}${
-  run.warnings.map(w => html`<li><b>note</b><span>${w}</span></li>`)}</ul>`;
+const reasons = (list, notes = []) => html`<ul class="checks">${list.map(r => html`<li class="${r.ok === false ? 'no' : ''}"><b>${r.ok ? 'pass' : r.ok === false ? 'fail' : 'n/a'}</b><span>${r.text}</span></li>`)}${
+  notes.map(w => html`<li><b>note</b><span>${w}</span></li>`)}</ul>`;
 
 const skipped = run => Object.entries(run.counts.skipped).map(([reason, times]) => [`Signal not traded: ${reason}`, whole(times)]);
 const funnel = run => html`${run.funnel.map(f => table(`${f.rule}: how often each part was true`, ['Part', 'Bars'], [...f.parts.map(p => [p.text, whole(p.true)]), ['All parts together', whole(f.fired)]]))}${
@@ -58,10 +82,10 @@ const funnel = run => html`${run.funnel.map(f => table(`${f.rule}: how often eac
 
 export function verdict(run) {
   const {trades} = run.figures.net;
-  if (!trades) return html`<div class="two"><div class="stack"><h2 class="word">No trades</h2><p>${run.verdict.text}</p>${checks(run, [])}</div><div class="stack">${funnel(run)}</div></div>`;
+  if (!trades) return html`<div class="two"><div class="stack"><h2 class="word">No trades</h2><p>${run.verdict.text}</p>${reasons([], run.warnings)}</div><div class="stack">${funnel(run)}</div></div>`;
   return html`<div class="two"><div class="stack"><h2 class="word">${run.verdict.word}</h2>
     ${run.kind === 'holdout' && html`<p class="bad">Holdout: ${period(run.holdout.first, run.holdout.last)}, seen once.</p>`}
-    <p>${run.verdict.text}</p>${checks(run)}</div>
+    <p>${run.verdict.text}</p>${reasons(run.verdict.reasons, run.warnings)}</div>
     <div class="stack">${figures(run, pickFigures('Average per trade', 'Profit factor', 'Growth of the account', 'Deepest drawdown', 'Sharpe ratio'), `${count(trades, 'trade')} ${basis(run)}. Net is after costs.`)}${trades < 100 && funnel(run)}</div></div>`;
 }
 
@@ -232,7 +256,7 @@ export function breakdown(run, log) {
   return html`<p class="small mut">Grey rows have fewer than 30 trades: too few to say anything. Differences between rows are normal even when nothing is behind them.</p><div class="sets">
     ${run.breakdowns.map(b => html`<div>${table(html`<b>${b.name}</b>`, ['', 'Trades', 'Won', 'Average', 'Sum'], b.rows.map(row), {note: b.note})}</div>`)}
     <div>${table(html`<b>How far trades moved before they closed</b>Median, in R`, ['', 'Against you', 'For you'], [['Winners', inR(middle(won.map(t => t.mae))), inR(middle(won.map(t => t.mfe)))], ['Losers', inR(middle(lost.map(t => t.mae))), inR(middle(lost.map(t => t.mfe)))]], {note: 'Losers that were far ahead first may need another exit. Winners that never went against you may allow a closer stop.'})}</div>
-    ${run.features.length > 0 && html`<div>${table(html`<b>Did anything known at the entry go with better trades?</b>Average R in the lowest, middle and highest third`, ['', 'Low', 'Middle', 'High', 'Correlation', 'By chance'], run.features.map(f => [f.name, signed(f.low), signed(f.middle), signed(f.high), signed(f.correlation), share(f.chance, 0)]), {note: '"By chance" is how often luck alone gives a correlation this strong. Below 5% is worth a new test.'})}</div>`}
+    ${run.features.length > 0 && html`<div>${table(html`<b>Did anything known at the entry go with better trades?</b>Average R in the lowest, middle and highest third`, ['', 'Low', 'Middle', 'High', 'Correlation', 'By chance'], run.features.map(f => [f.name, signed(f.low), signed(f.middle), signed(f.high), signed(f.correlation), share(f.chance, 0)]), {note: `"By chance" is how often luck alone gives a correlation this strong. With ${run.features.length} questions asked at once, only below ${share(.05 / run.features.length)} is worth a new test.`})}</div>`}
     <div>${table(html`<b>The same strategy on other pairs</b>Latest run of each`, ['', 'Trades', 'Average', 'Growth'], assets.map(r => r.data ? [r.data.symbol, whole(r.figures.net.trades), inR(r.figures.net.expectancy_r), change(r.figures.net.growth)] : [r.symbol, whole(r.trades), inR(r.expectancy_r), change(r.growth)]),
       {note: assets.length < 2 && 'Run it on the prices of another pair to compare.'})}</div></div>`;
 }
@@ -267,7 +291,7 @@ export function report(run) {
     <section class="halves">${figures(run, FIGURES.slice(0, half), `${count(run.trades.length, 'trade')} ${basis(run)}`)}${figures(run, FIGURES.slice(half), html`Net is after costs, gross before. ${[...new Set(Object.values(run.why))].join(' ')}`)}</section>
     <section class="halves"><div>${table(names.length ? `Windows, with the ${names.join(', ')} chosen before each` : 'Windows', ['', names.length ? 'Settings' : '', 'Trades', 'Sum'], list.map(x => [period(...x.test), names.length ? settings(x.params, names) : '', whole(x.trades), inR(x.total_r)]), {note: more})}</div>${costs(run, 'What the costs took')}</section>`;
   return html`<header><h1>${title(run)}</h1><p class="small">${run.kind === 'holdout' ? 'Holdout' : 'Backtest'} of ${run.created}, run ${run.id}</p></header>
-    <section class="halves"><div class="stack"><p class="word">${run.trades.length ? run.verdict.word : 'No trades'}</p><p>${run.verdict.text}</p></div>${checks(run)}</section>
+    <section class="halves"><div class="stack"><p class="word">${run.trades.length ? run.verdict.word : 'No trades'}</p><p>${run.verdict.text}</p></div>${reasons(run.verdict.reasons, run.warnings)}</section>
     ${run.trades.length ? measured() : html`<section class="halves">${funnel(run)}</section>`}
     <section class="halves"><dl>${facts.map(([name, text]) => html`<dt>${name}</dt><dd>${text}</dd>`)}</dl><pre>${lines.join('\n')}${cut && '\n' + cut}</pre></section>
     <footer>Not financial advice. A backtest describes the past; it promises nothing about the future.</footer>`;

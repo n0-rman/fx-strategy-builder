@@ -100,6 +100,8 @@ function listStored() {
   $('#stored').innerHTML = html`<option value="">Choose</option>${setup.datasets.map(d => html`<option value="${d.id}">${d.symbol} ${lbl(d.step / 60)}, ${day(d.first)} to ${day(d.last)}</option>`)}`;
   $('#stored').value = data?.id || '';
 }
+/* What the server knows about a price file on the page, once it has checked it; undefined if it could not. */
+export const known = async file => { await sending; return setup.datasets.find(d => stored.get(d.id) === file); };
 export async function prices(id, step) {             /* a price file by its id; asked for once */
   if (!stored.has(id)) {
     const c = await bars(id, step), places = c.slice(-200).map(x => (String(x.close).split('.')[1] || '').length);
