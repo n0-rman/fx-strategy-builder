@@ -85,7 +85,7 @@ function horizon() {
 const UNREADY = 'These prices cannot be tested yet. "Edit inputs" says what is missing.';
 async function recall() {
   const file = shows.forecaster, data = await known(file);
-  const reply = data && await api(`datasets/${data.id}/accuracy?step=${FSTEP * 60}`).catch(() => null);
+  const reply = data && file.step <= FSTEP && await api(`datasets/${data.id}/accuracy?step=${FSTEP * 60}`).catch(() => null);
   if (file !== shows.forecaster) return;
   record = reply?.run;
   witness(!data && UNREADY);

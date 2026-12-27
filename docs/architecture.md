@@ -83,7 +83,7 @@ Frozen dataclass of equal-length numpy arrays, oldest first.
     holdout(symbol), lock_holdout(symbol, first, last), open_holdout(symbol, run)
     save_paper(session), paper(id), papers()         paper trading; a session has the id of its run
 
-`spec` repeats a run exactly: dataset id, strategy text, params, costs, sizing, Kronos settings, seeds, code version, model fingerprint, versions.
+`spec` repeats a run exactly: dataset id, timeframe, strategy text, costs, sizing, account, Kronos settings, seed, code version, model fingerprint, versions.
 
 ### Kronos (`signals.py`)
 
@@ -99,6 +99,9 @@ Frozen dataclass of equal-length numpy arrays, oldest first.
 ### Strategies (`strategy.py`)
 
     Strategy.signals(bars, params, kronos) -> Signals (engine.py)
+
+A Python file in `strategies/` holds one class that extends `Strategy` and writes `decide(bars, params, kronos)`, which returns the `Signals`.
+`signals` calls it and checks the answer.
 
 | field | type | meaning at bar `i` |
 |---|---|---|
@@ -179,7 +182,7 @@ What `GET /api/runs/ID` returns for a backtest. Times are seconds on the chart's
      "figures": {"net": {...}, "gross": {...}},  each: trades, wins, losses, win_rate, avg_win_r, avg_loss_r, expectancy_r, expectancy_low,
                                                  expectancy_high, profit_factor, total_r, money, growth, max_drawdown, drawdown_days, recovered,
                                                  losing_streak, streak_low, streak_high, sharpe, sharpe_margin, sortino, calmar, years, per_year
-     "why": {"sharpe": "Needs 250 days."},       reasons for figures that are null
+     "why": {"sharpe": "Needs 250 days."},       reasons for figures and parts that are null
      "costs": {"spread", "slippage", "commission", "funding", "total", "in_r"},
      "counts": {"skipped": {reason: n}, "capped", "both", "in_market"},
      "curve": {"day": [], "net": [], "gross": [], "drawdown": []},
@@ -262,7 +265,8 @@ While a session is not stopped, a line at the bottom of every view shows its sta
 
 ### HTTP
 
-Every reply is JSON; an error is `{"error", "field"?, "choices"?, "problems"?, "quality"?}` with status 400, 404, 409, 415 or 500.
+Every reply is JSON; an error is `{"error", "field"?, "choices"?, "problems"?, "quality"?}` with status 400, 404, 409, 415 or 500. Under another host name than this
+computer the server answers with a plain 403.
 
 | route | body or reply |
 |---|---|
@@ -276,7 +280,7 @@ Every reply is JSON; an error is `{"error", "field"?, "choices"?, "problems"?, "
 | GET /api/jobs/ID | `{id, kind, state: "running" / "done" / "failed" / "cancelled", stage, done, total, seconds_left, error, problems, run}` |
 | POST /api/jobs/ID/cancel | the same; the job stops at its next step |
 | GET /api/runs | `[{id, created, kind, name, symbol, step, verdict, trades, expectancy_r, growth, max_drawdown}]` |
-| GET /api/runs/ID | the run result, or the test of Kronos |
+| GET /api/runs/ID | the run result, or the test of Kronos; `holdout` is `seen` as soon as another run of the pair has opened the locked prices |
 | GET /api/runs/ID/forecast/N | `{signal, times, low, mid, high, paths}`: what Kronos said at the signal of trade N, from the store |
 | POST /api/compare | `{runs: [id]}` -> `{runs, day, curves, correlation}`: accounts on shared days, correlation of daily returns |
 | GET /api/paper | every paper session, the newest first |

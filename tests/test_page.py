@@ -10,8 +10,9 @@ import pytest
 import torch
 
 import server
-from terminal import signals
+from terminal import signals, validate
 from terminal.api import Api
+from terminal.metrics import of_trades
 from tests.browser import CHROME, Chrome
 
 pytestmark = [pytest.mark.browser, pytest.mark.skipif(not CHROME, reason="needs Google Chrome")]
@@ -44,30 +45,42 @@ window.where = () => {
 
 
 BOX = "(r => [r.x, r.y, r.width, r.height])($('#chart').getBoundingClientRect())"
+# What is too low for a finger, which needs 44 px. A box to tick is as large as the label around it.
+SMALL = """[...$$('button, select, textarea, input:not(label input), label:has(input), summary, #tools a, #trades tbody tr')]
+    .filter(e => e.checkVisibility() && e.getBoundingClientRect().height < 43.5)
+    .map(e => e.id || e.textContent.trim().slice(0, 30))"""
 
 
 def weekend(day):
     return day.weekday() == 5 or (day.weekday() == 4 and day.hour >= 22) or (day.weekday() == 6 and day.hour < 22)
 
 
-@pytest.fixture(scope="module")
-def prices(tmp_path_factory):
-    """Invented half-hour prices in the layout of the provider's export: newest first, no header, spread in points."""
-    rng, t, times = np.random.default_rng(5), int(datetime(2026, 12, 18, 21, 30, tzinfo=timezone.utc).timestamp()), []
-    while len(times) < 6000:
+def invent(path, bars, minutes, trend=0):
+    """A file of invented prices in the layout of the provider's export: newest first, no header, spread in points. With `trend`
+    that share of a move comes again in the next bar."""
+    rng, times = np.random.default_rng(5), []
+    t = int(datetime(2026, 12, 18, 22, tzinfo=timezone.utc).timestamp()) - minutes * 60             # the last bar of a week
+    while len(times) < bars:
         day = datetime.fromtimestamp(t, timezone.utc)
         if not weekend(day):
             times.append(day)
-        t -= 1800
+        t -= minutes * 60
     n = len(times)
-    close = 1.08 * np.exp(rng.normal(0, 6e-4, n).cumsum())
+    moves = rng.normal(0, 6e-4, n)
+    for i in range(1, n):
+        moves[i] += trend * moves[i - 1]
+    close = 1.08 * np.exp(moves.cumsum())
     opens = np.r_[1.08, close[:-1]]
     high, low = np.maximum(opens, close) + rng.exponential(3e-4, n), np.minimum(opens, close) - rng.exponential(3e-4, n)
     columns = zip(times[::-1], opens, high, low, close, rng.integers(400, 6000, n), rng.integers(2, 14, n))
     rows = [f"{day:%Y-%m-%d,%H:%M},{o:.5f},{h:.5f},{lo:.5f},{c:.5f},{v},{s}" for day, o, h, lo, c, v, s in columns]
-    path = tmp_path_factory.mktemp("prices") / "EURUSD_M30_invented.csv"
     path.write_text("\n".join(rows[::-1]) + "\n")
     return path
+
+
+@pytest.fixture(scope="module")
+def prices(tmp_path_factory):
+    return invent(tmp_path_factory.mktemp("prices") / "EURUSD_M30_invented.csv", 6000, 30)
 
 
 def random_walks(model, tokenizer, history, x_ts, y_ts, samples, max_context, **settings):
@@ -376,6 +389,7 @@ def test_every_address_waits_for_the_terms_and_is_opened_after_them(visitor, sit
                           ("#/input", "#/forecaster/inputs"), ("#/workspace", "#/forecaster/workspace")):        # older addresses
         visitor.open("about:blank"); visitor.open(site + asked)
         assert visitor.js("location.hash") == "#/terms" and visitor.js("$('#tools').hidden")
+        assert visitor.js("document.title") == "Terms of Use, Altanbagana"
         accept(visitor)
         assert visitor.js("location.hash") == opened
         visitor.js("sessionStorage.clear()")
@@ -383,11 +397,26 @@ def test_every_address_waits_for_the_terms_and_is_opened_after_them(visitor, sit
 
 def test_back_and_forward_keep_the_tool_and_its_view(page):
     tab(page, "backtester")
-    assert page.js("$('#tools [aria-current]').textContent") == "Backtester"
+    assert page.js("[$('#tools [aria-current]').textContent, document.title]") == ["Backtester", "Backtester, Altanbagana"]
     page.js("history.back()"); page.until("location.hash === '#/forecaster/workspace'")
     page.js("history.forward()"); page.until("location.hash === '#/backtester/inputs'")
     tab(page, "forecaster")
     assert page.js("location.hash") == "#/forecaster/workspace"          # each tool opens where it was left
+    assert page.js("document.title") == "Forecaster, Altanbagana"
+
+
+def test_a_phone_tells_the_strategies_apart(page):
+    """Both names begin with the same 16 letters, so a title that is cut off could be either."""
+    backtest(page)
+    try:
+        page.resize(360, 780, phone=True); settled(page)
+        assert page.js("$('#title').textContent") == "EURUSD M30, ema_cross_kronos_both"
+        assert page.js("(e => e.scrollWidth <= e.clientWidth)($('#title'))")
+        for name in page.js("$$('.tabs button').map(b => b.id)"):
+            page.click(f"#{name}"); settled(page)
+            assert page.js(SMALL) == [], name
+    finally:
+        page.resize(1280, 900)
 
 
 @pytest.mark.parametrize("width, height", [(360, 780), (768, 1024), (1280, 900), (1920, 1080), (2560, 1440)])
@@ -401,9 +430,7 @@ def test_nothing_is_wider_than_the_screen_and_the_chart_has_one_place(page, widt
         for address in ("forecaster/inputs", "backtester/inputs", "forecaster/workspace", "backtester/workspace"):
             page.js(f"go('{address}')"); settled(page)
             assert page.js("document.documentElement.scrollWidth - document.documentElement.clientWidth") == 0, address
-            small = """[...document.querySelectorAll('button, select, #tools a')].filter(e => e.offsetParent)
-                .filter(e => e.getBoundingClientRect().height < 43.5).map(e => e.textContent.trim().slice(0, 20))"""
-            assert width >= 1000 or page.js(small) == [], address        # a finger needs 44 px
+            assert width >= 1000 or page.js(SMALL) == [], address
             boxes += [where(page)["box"]] if "workspace" in address else []
         assert boxes[0] == boxes[1]
     finally:
@@ -434,10 +461,11 @@ def test_tables_beside_each_other_have_room(page):
 def test_the_printed_report_is_one_page(page, monkeypatch):
     """A4 in a type that can still be read, even when a run has more of everything than a report shows. Afterwards the page is as
     it was."""
-    title, keep = page.js("document.title"), server.api.store.run
+    keep = server.api.store.run
 
     def printed():
         """(pages, size of the type in px)"""
+        title = page.js("document.title")
         sheet = page.pdf()
         assert page.js("[document.title, $('#report').innerHTML]") == [title, ""]
         size = page.js("document.documentElement.style.getPropertyValue('--print')")
@@ -465,7 +493,81 @@ def test_the_printed_report_is_one_page(page, monkeypatch):
     assert [pages for pages, _ in sheets] == [1, 1, 1] and min(size for _, size in sheets) >= 7.5, sheets
 
 
-# ---------- paper trading ----------
+# ---------- the results of a run ----------
+
+RULE = '''name: crossings
+entry_long: "close crosses_above sma(10)"
+entry_short: "close crosses_below sma(10)"
+stop: "atr(14) * 1.5"
+target_r: 1
+'''
+
+
+@pytest.fixture
+def pounds(visitor, site, tmp_path):
+    """A finished backtest that earns, on 13 months of hourly pounds: enough to keep dates back, and not those of the euro."""
+    costs = server.api.root / "instruments.yaml"
+    text = costs.read_text()
+    if "GBPUSD" not in text:
+        costs.write_text(text + text[text.index("EURUSD:"):].replace("EURUSD", "GBPUSD"))
+    visitor.open(site + "#/backtester")
+    accept(visitor)
+    visitor.upload("#file", invent(tmp_path / "GBPUSD_H1_invented.csv", 6600, 60, trend=.5))
+    visitor.until("$('#stored-as').textContent.includes('GBPUSD H1')")
+    choose(visitor, "ema_cross_kronos")
+    visitor.js(f"$('#yaml').value = {json.dumps(RULE)}; $('#yaml').oninput()")
+    run(visitor)
+    yield visitor, server.api.run(None, server.api.runs(None)[0]["id"])
+    costs.write_text(text)
+
+
+def cells(page, table):
+    """The rows of a table, each a list of texts. What stands small below a value is in brackets."""
+    return page.js(f"""[...$('{table}').rows].map(r => [...r.cells].map(c => [...c.childNodes].map(n =>
+        n.nodeName === 'SMALL' ? ` (${{n.textContent.replace('\\xa0', ' ')}})` : n.textContent).join('').trim()))""")
+
+
+def test_a_selection_of_trades_is_judged_like_all_of_them(pounds):
+    page, run = pounds
+    page.click("#t-trades")
+    r = np.array([t["r"] for t in run["trades"]])
+    longs = np.array([t["r"] for t in run["trades"] if t["side"] == 1])
+    assert len(longs) >= 60 and len(r) > len(longs)
+
+    def shown(f):
+        signed = lambda v: f"{abs(v):.2f}".join(("\u2212" if round(v, 2) < 0 else "+" if round(v, 2) > 0 else "", ""))
+        some = lambda name, form: "\u2013" if f[name] is None else form(f[name])
+        inR = lambda v: signed(v) + " R"
+        return [str(f["trades"]), some("win_rate", lambda v: f"{v:.1%}"), some("avg_win_r", inR), some("avg_loss_r", inR),
+                some("expectancy_r", inR), some("expectancy_low", lambda v: f"{signed(v)} (to {inR(f['expectancy_high'])})"),
+                some("profit_factor", lambda v: f"{v:.2f}"), inR(f["total_r"])]
+
+    def figures(r):
+        found = of_trades(r)
+        return shown({name: None if isinstance(value, str) else value for name, value in found.items()})
+
+    _, everything = cells(page, "#picked table")
+    assert everything == ["All trades", *shown(run["figures"]["net"])] == ["All trades", *figures(r)]
+    page.js("$('[data-filter=side]').value = '1'; $('[data-filter=side]').dispatchEvent(new Event('change', {bubbles: true}))")
+    assert cells(page, "#picked table")[1:] == [everything, ["Selection", *figures(longs)]]
+
+
+def test_the_last_test_is_opened_once_and_says_what_it_leaves_out(pounds):
+    page, run = pounds
+    part = lambda name: page.js(f"[...$$('#panel h3')].find(h => h.textContent === '{name}').parentElement.innerText")
+    page.click("#t-robustness")
+    assert "This strategy has no settings to vary." in part("Neighbouring settings")
+    page.click("[data-unlock=ask]")
+    assert page.js("document.activeElement.textContent") == "Keep it locked"
+    page.click("[data-unlock=yes]")
+    page.until("$('#verdict').textContent.includes('Holdout')")
+    page.click("#t-robustness")
+    assert all(validate.ELSEWHERE in part(name) for name in ("Neighbouring settings", "Bad luck", "Simple alternatives"))
+    assert validate.OPENED in part("Holdout") and "is the chance that" in part("Deflated Sharpe ratio")
+    page.click("#panel [data-open]")
+    page.until(f"sessionStorage.getItem('fx_run') === '{run['id']}' && !$('#verdict').textContent.includes('Holdout')")
+    page.click("#t-robustness")
+    assert validate.TRIED in part("Holdout") and not page.js("$('[data-unlock]') || $('#panel [data-open]')")
 
 @pytest.fixture
 def later(page, prices, tmp_path, monkeypatch):

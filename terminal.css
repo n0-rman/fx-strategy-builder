@@ -88,7 +88,7 @@ textarea{display:block;padding:var(--s2);line-height:1.6;resize:vertical}
 .field{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:0 var(--s2);align-items:stretch;font-size:var(--t2)}
 .field>label,.field>span{display:flex;align-items:center;padding:var(--s1) 0;border-bottom:1px solid var(--line)}
 .field>.why{grid-column:1/-1;padding:var(--s2) 0;border:0}
-#costs .field{grid-template-columns:minmax(0,5fr) minmax(0,3fr)}
+#costs .field{grid-template-columns:minmax(0,5fr) minmax(0,3fr)}#own{min-height:var(--tap)}
 .answers{display:flex;flex-wrap:wrap;gap:var(--s2);margin-top:var(--s2)}
 .runbar{position:sticky;bottom:var(--strip,0);z-index:2;margin:0 -1px;padding:var(--s3) 1px;background:#fff;border-top:1px solid var(--line)}      /* Run is always in reach */
 .runbar p{max-width:none}#refused:not(:empty){padding-bottom:var(--s2);font-weight:700}
@@ -128,6 +128,7 @@ kbd{font-family:inherit}@media(pointer:coarse){kbd{display:none}}
 .data thead th{border-bottom:1px solid var(--fg);vertical-align:bottom}
 .data :is(th,td):first-child{min-width:8em;padding-left:0;text-align:left;white-space:normal}
 .data .l{text-align:left}
+.tick{display:grid;place-items:center;width:var(--tap);height:var(--tap);cursor:pointer}
 .slim .data :is(th,td):first-child{min-width:0}
 .heads .data :is(th,td){padding-left:var(--s2)}.heads thead th{white-space:normal}      /* many columns whose headings take two lines */
 .heads .data :is(th,td):first-child{min-width:0;padding-left:0;white-space:nowrap}
@@ -214,7 +215,7 @@ progress::-webkit-progress-bar{background:#fff}progress::-webkit-progress-value{
 @media(max-width:767px){
   #tools nav a{font-size:var(--t3)}#tools .back{font-size:var(--t2)}
   #paper .link{grid-template-columns:auto}
-  .bar{flex-wrap:wrap}#title,#status{order:1;flex:1 0 100%}#status{min-height:1.35em}
+  .bar{flex-wrap:wrap}#title,#status{order:1;flex:1 0 100%}#title{font-size:var(--t3)}#status{min-height:1.35em}
   .tb{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin-right:calc(-1*var(--s3))}.tb .seg{flex:none;flex-wrap:nowrap}      /* one row to push along, so the chart starts high on the screen */
 }
 @media(min-width:768px){

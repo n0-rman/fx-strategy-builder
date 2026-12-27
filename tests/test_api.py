@@ -220,10 +220,13 @@ def test_check_counts_the_forecasts(api):
     ({"strategy": "cross"}, "strategy", "names and values"), ({"costs": [1]}, "costs", "names and values"),
     ({"costs": {"spread": "0.6"}}, "spread", "from 0 to 1,000"), ({"costs": {"spread": True}}, "spread", "from 0 to 1,000"),
     ({"costs": {"spread": -1}}, "spread", "from 0 to 1,000"), ({"costs": {"spread_factor": 11}}, "spread_factor", "from 0 to 10"),
+    ({"costs": {"funding_short": -60}}, "funding_short", "The overnight cost of a short must be a number from -50 to 50."),
+    ({"sizing": {"vol_target": 2}}, "vol_target", "The wanted volatility must be a number from 1% to 100%."),
     ({"costs": {"file_spread": "no"}}, "file_spread", "one of True, False"), ({"costs": {"tax": 1}}, None, "no setting 'tax'"),
     ({"costs": {"times": 2}}, None, "no setting 'times'"), ({"costs": {"pip": 0.01}}, None, "does not fit"),
     ({"sizing": {"risk": 0.5}}, "risk", "from 0.0001 to 0.1"), ({"sizing": {"kind": "all"}}, "kind", "risk, volatility"),
-    ({"equity": 5}, "equity", "from 100 to"), ({"equity": None}, "equity", "from 100 to"),
+    ({"equity": 5}, "equity", "The account at the start must be a number from 100 to 1,000,000,000."),
+    ({"equity": None}, "equity", "from 100 to"),
     ({"strategy": {"text": ASKS}, "kronos": {"samples": 5}}, None, "Kronos samples"),
     ({"strategy": {"text": ASKS}, "kronos": {"history": 507}}, None, "it can look 5 ahead, not 6")])
 def test_wrong_inputs_are_refused_before_anything_starts(api, change, field, says):
@@ -260,7 +263,7 @@ def test_a_study_from_the_inputs_to_the_list_of_runs(api, root, tmp_path):
     net = run["figures"]["net"]
     assert net["trades"] > 100 and run["basis"] == "unseen"
     assert get(api, "runs") == [{"id": run["id"], "created": run["created"], "kind": "study", "name": "cross", "symbol": "EURUSD",
-                                 "step": HOUR, "verdict": run["verdict"]["word"], "basis": "unseen",
+                                 "step": HOUR, "verdict": run["verdict"]["word"],
                                  **{k: net[k] for k in ("trades", "expectancy_r", "growth", "max_drawdown")}}]
 
 
@@ -484,14 +487,18 @@ def test_another_future_changes_nothing_that_was_known(root, tmp_path_factory):
 # ---------- the locked prices, comparing ----------
 
 def test_the_locked_prices_are_opened_once(api):
-    run = study(api, file=TRENDS)
-    assert run["holdout"]["state"] == "locked" and run["strategy"]["used"]
+    run, other = study(api, file=TRENDS), study(api, {"text": CROSS + "risk_per_trade: 0.02"}, TRENDS)
+    assert run["holdout"] == other["holdout"] and run["holdout"]["state"] == "locked" and run["strategy"]["used"]
     again = lambda key: post(api, "jobs", kind="holdout", run=key)["id"]
     job = finished(api, again(run["id"]))
     last = get(api, f"runs/{job['run']}")
     assert last["kind"] == "holdout" and last["holdout"]["state"] == "opened" and last["spec"]["study"] == run["id"]
     assert {k: last["spec"][k] for k in run["spec"]} == run["spec"]
-    assert [r["kind"] for r in get(api, "runs")] == ["holdout", "study"]
+    assert [r["kind"] for r in get(api, "runs")] == ["holdout", "study", "study"]
+    for key, note in ((run["id"], validate.TRIED), (other["id"], validate.SEEN)):               # neither offers to open them now
+        now = get(api, f"runs/{key}")
+        assert now["holdout"] == {**run["holdout"], "state": "seen", "run": run["id"], "note": note}
+        assert now["verdict"]["reasons"][-1] == {"ok": None, "text": note}
     lock = api.store.holdout("EURUSD")
     assert len(last["trades"]) > 10
     assert all(lock["first"] <= t["signal"] <= lock["last"] for t in last["trades"])                  # this file is in UTC

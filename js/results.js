@@ -51,7 +51,7 @@ const FIGURES = [                                    /* label, value, key of the
   ['Average win', f => inR(f.avg_win_r), 'avg_win_r'],
   ['Average loss', f => inR(f.avg_loss_r), 'avg_loss_r'],
   ['Average per trade', f => inR(f.expectancy_r), 'expectancy_r'],
-  ['95% range of that average', f => f.expectancy_low == null ? NONE : html`${signed(f.expectancy_low)}<small>to ${inR(f.expectancy_high)}</small>`],
+  ['95% range of that average', f => f.expectancy_low == null ? NONE : html`${signed(f.expectancy_low)}<small>to ${inR(f.expectancy_high).replace(' ', '\xa0')}</small>`],
   ['Profit factor', f => num(f.profit_factor), 'profit_factor'],
   ['Sum of all trades', f => inR(f.total_r)],
   ['Profit in money', f => signed(f.money)],
@@ -179,17 +179,19 @@ export function trades(run) {
 }
 export const filtered = (run, wanted) => run.trades.filter(t => Object.entries(wanted).every(([key, v]) => !v || String(t[key]) === v));
 
-function summary(list) {                             /* below 30 trades, 10 winners or 10 losers an average says nothing */
-  const r = list.map(t => t.r), won = r.filter(x => x > 0), lost = r.filter(x => x <= 0), sum = list => list.reduce((a, b) => a + b, 0), enough = r.length >= 30 && won.length >= 10 && lost.length >= 10;
-  const rough = enough && 1.96 * Math.sqrt(sum(r.map(x => (x - mean(r)) ** 2)) / (r.length - 1) / r.length);
-  return {trades: r.length, win_rate: r.length ? won.length / r.length : null, total_r: sum(r), avg_win_r: enough ? mean(won) : null, avg_loss_r: enough ? mean(lost) : null, expectancy_r: enough ? mean(r) : null,
-    expectancy_low: enough ? mean(r) - rough : null, expectancy_high: enough ? mean(r) + rough : null, profit_factor: enough ? sum(won) / -sum(lost) : null};
+function summary(list) {                             /* the figures of a selection, by the rules of `of_trades` in terminal/metrics.py */
+  const r = list.map(t => t.r), won = r.filter(x => x > 0), lost = r.filter(x => x < 0), sum = list => list.reduce((a, b) => a + b, 0);
+  const found = {trades: r.length, total_r: sum(r)};
+  if (r.length < 30 || won.length < 10 || lost.length < 10) return found;
+  const average = mean(r), rough = 1.96 * Math.sqrt(sum(r.map(x => (x - average) ** 2)) / (r.length - 1) / r.length);
+  return {...found, win_rate: won.length / r.length, avg_win_r: mean(won), avg_loss_r: mean(lost), expectancy_r: average,
+    expectancy_low: average - rough, expectancy_high: average + rough, profit_factor: sum(won) / -sum(lost)};
 }
 export function picked(run, list) {
   const shown = pickFigures('Trades', 'Win rate', 'Average win', 'Average loss', 'Average per trade', '95% range of that average', 'Profit factor', 'Sum of all trades');
-  const sets = [['All trades', summary(run.trades)], ...list.length < run.trades.length ? [['Selection', summary(list)]] : []];
+  const sets = [['All trades', run.figures.net], ...list.length < run.trades.length ? [['Selection', summary(list)]] : []];
   return table('Net figures', ['', ...shown.map(([label]) => label)], sets.map(([label, f]) => [label, ...shown.map(([, show]) => show(f))]),
-    {note: sets.at(-1)[1].expectancy_r == null && 'Averages need 30 trades with at least 10 winners and 10 losers.'});
+    {note: sets.at(-1)[1].expectancy_r == null && 'The win rate and averages need 30 trades with at least 10 winners and 10 losers.'});
 }
 export function list(run, rows) {
   const at = places(run);
@@ -204,34 +206,37 @@ function windows(run) {
   return !w.list.length ? html`<p>${w.note}</p>` : table(names.length ? `Settings (${names.join(', ')}) were chosen on the bars before each window` : 'The file, cut into windows', ['Window', names.length ? 'Settings' : '', 'Trades', 'Average', 'Sum'],
     w.list.map(x => [html`${period(...x.test)}${x.note && html`<small>${x.note}</small>`}`, names.length ? settings(x.params, names) : '', whole(x.trades), inR(x.expectancy_r), inR(x.total_r)]), {note: w.note});
 }
-function heatmap(h) {
-  if (!h) return html`<p class="mut">There is no map: the strategy has nothing to vary, or too few trades.</p>`;
+const missing = (run, name) => html`<p class="mut">${run.why[name] || 'This was not worked out.'}</p>`;
+function heatmap(run) {
+  const h = run.heatmap;
+  if (!h) return missing(run, 'heatmap');
   const best = Math.max(...h.cells.flat().map(c => c.expectancy_r ?? 0)), greys = ['#ececec', '#d9d9d9', '#c4c4c4', '#a3a3a3'], rows = h.y?.values ?? [''], others = Object.entries(h.others || {});
   const shade = v => v > 0 ? greys[Math.min(3, Math.floor(v / best * 4))] : '#fff';
   return html`<div class="scroll"><table class="data heat"><caption><span>Average R per trade, and below it the number of trades. Darker is better, white earned nothing${h.best && ', the outlined cell is the best'}. Bars from ${period(h.first, h.last)} only${others.length > 0 && html`, with ${others.map(([k, v]) => `${k} = ${v}`).join(', ')}`}.</span></caption>
     <thead><tr><th></th><th scope="colgroup" class="l" colspan="${h.x.values.length}">${h.x.name}</th></tr><tr><th scope="col">${h.y?.name}</th>${h.x.values.map(v => html`<th scope="col">${v}</th>`)}</tr></thead><tbody>${h.cells.map((row, i) => html`<tr><th scope="row">${rows[i]}</th>${row.map((c, j) =>
     html`<td style="background:${shade(c.expectancy_r)}" class="${h.best?.[0] === i && h.best[1] === j ? 'best' : ''}">${signed(c.expectancy_r)}<small>${whole(c.trades)}</small></td>`)}</tr>`)}</tbody></table></div><p class="${h.state === 'isolated' ? 'bad' : ''}">${h.note}</p>`;
 }
-function monteCarlo(m) {
-  if (!m) return html`<p class="mut">Too few trades to draw from.</p>`;
-  const r = m.ruin;
+function monteCarlo(run) {
+  const m = run.monte_carlo, r = m?.ruin;
+  if (!m) return missing(run, 'monte_carlo');
   return html`${table(`Deepest drawdown in ${whole(m.runs)} runs made from these ${whole(m.trades)} trades`, ['Share of runs that stay above', 'Random draw', 'New order'], Object.keys(m.drawdown).map(q => [q + '%', fall(m.drawdown[q]), fall(m.reshuffled[q])]))}
     ${table(`Chance of falling ${share(r.loss, 0)} below the start within ${whole(r.trades)} trades`, ['', 'Chance'], [['If the measured average is real', share(r.measured)], ['If the strategy has no edge', share(r.no_edge)]], {note: m.note})}`;
 }
 function alternatives(run) {
-  const net = run.figures.net, {random, without_kronos: plain, buy_hold: hold} = run.baselines, s = run.stress;
+  const {figures: {net}, stress: s, why, baselines: {random, without_kronos: plain, buy_hold: hold}} = run;
+  const label = (text, name) => why[name] ? html`${text}<small>${why[name]}</small>` : text;
   const says = [
-    s.edge_over_costs != null && `Before costs the strategy earns ${num(s.edge_over_costs, 1)} times what the costs take. It needs more than 1.`,
+    s.edge_over_costs == null ? why.edge_over_costs : `Before costs the strategy earns ${num(s.edge_over_costs, 1)} times what the costs take. It needs more than 1.`,
     random && `It did better than ${share(random.better_than)} of ${whole(random.runs)} runs with random entries. 95% is the bar.`,
-    plain && `Kronos picked these trades out of ${whole(plain.trades)}. Its pick did better than ${share(plain.better_than)} of random picks.`];
+    plain && `Kronos let ${whole(plain.kept)} of ${count(plain.trades, 'trade')} through. ${plain.better_than == null ? 'That says too little to compare it with random picks.' : `They did better than ${share(plain.better_than)} of random picks.`}`];
   return html`${table('The same dates, traded differently', ['', 'Trades', 'Average', 'Growth', 'Drawdown'], [
     ['This strategy', whole(net.trades), inR(net.expectancy_r), change(net.growth), fall(net.max_drawdown)],
     [`At ${s.factor === 2 ? 'twice' : s.factor + ' times'} the costs`, whole(s.trades), inR(s.expectancy_r), change(s.growth), ''],
-    ['Random entries', random && whole(net.trades), inR(random?.expectancy_r), '', ''],
-    ...run.strategy.uses_kronos ? [['Without Kronos', whole(plain?.trades), inR(plain?.expectancy_r), '', '']] : [],
+    [label('Random entries', 'random'), random && whole(net.trades), inR(random?.expectancy_r), '', ''],
+    ...run.strategy.uses_kronos ? [[label('Without Kronos', 'without_kronos'), whole(plain?.trades), inR(plain?.expectancy_r), '', '']] : [],
     ['Buy and hold', '', '', change(hold.growth), fall(hold.max_drawdown)]])}${says.filter(Boolean).map(text => html`<p>${text}</p>`)}`;
 }
-const deflated = d => d ? html`<p class="word">${share(d.value, 0)}</p><p>is the chance that this Sharpe ratio is better than luck, after ${count(d.attempts, 'attempt')} on these dates. 95% is the bar. ${d.note}</p>` : html`<p class="mut">Needs more days with trades.</p>`;
+const deflated = (run, d = run.deflated) => d ? html`<p class="word">${share(d.value, 0)}</p><p>is the chance that this Sharpe ratio is better than luck, after ${count(d.attempts, 'attempt')} on these dates. 95% is the bar. ${d.note}</p>` : missing(run, 'deflated');
 
 function holdout(run) {
   const h = run.holdout;
@@ -244,16 +249,16 @@ const part = (heading, about, content) => html`<section class="stack"><h3>${head
 export function robustness(run) {
   return html`<div class="sets">
     ${part('Windows', 'A setting that only fits the past fails on the next months. So each window is traded with settings chosen before it.', windows(run))}
-    ${part('Neighbouring settings', 'A real effect also works with slightly different settings. A single dark cell is luck.', heatmap(run.heatmap))}
-    ${part('Bad luck', 'The same trades could have come in a worse order. This shows how deep the account may fall.', monteCarlo(run.monte_carlo))}
+    ${part('Neighbouring settings', 'A real effect also works with slightly different settings. A single dark cell is luck.', heatmap(run))}
+    ${part('Bad luck', 'The same trades could have come in a worse order. This shows how deep the account may fall.', monteCarlo(run))}
     ${part('Simple alternatives', 'A strategy has to beat what costs no thought.', alternatives(run))}
-    ${part('Deflated Sharpe ratio', 'The more versions you try, the better the best one looks by chance.', deflated(run.deflated))}
+    ${part('Deflated Sharpe ratio', 'The more versions you try, the better the best one looks by chance.', deflated(run))}
     ${part('Holdout', '', holdout(run))}</div>`;
 }
 
 export function breakdown(run, log) {
   if (!run.trades.length) return html`<p>No trades to break down.</p>`;
-  const few = (row, n) => Object.assign(row, {cls: n < 30 ? 'few' : ''}), row = b => few([b.label, whole(b.trades), share(b.win_rate, 0), inR(b.expectancy_r), inR(b.total_r)], b.trades), won = run.trades.filter(t => t.r > 0), lost = run.trades.filter(t => t.r <= 0);
+  const few = (row, n) => Object.assign(row, {cls: n < 30 ? 'few' : ''}), row = b => few([b.label, whole(b.trades), share(b.win_rate, 0), inR(b.expectancy_r), inR(b.total_r)], b.trades), won = run.trades.filter(t => t.r > 0), lost = run.trades.filter(t => t.r < 0);
   const assets = [run, ...log.filter(r => r.kind === 'study' && r.name === run.strategy.name && r.symbol !== run.data.symbol)].filter((r, i, all) => i === all.findIndex(x => (x.symbol || x.data.symbol) === (r.symbol || r.data.symbol)));
   return html`<p class="small mut">Grey rows have fewer than 30 trades: too few to say anything. Differences between rows are normal even when nothing is behind them.</p><div class="sets">
     ${run.breakdowns.map(b => html`<div>${table(html`<b>${b.name}</b>`, ['', 'Trades', 'Won', 'Average', 'Sum'], b.rows.map(row), {note: b.note})}</div>`)}

@@ -17,12 +17,13 @@ from terminal.engine import Costs, Sizing
 from terminal.metrics import MIN_TRADES
 from terminal.signals import Kronos, KronosSettings, fingerprint
 from terminal.store import Store, about
-from terminal.strategy import check_lookahead, load_folder, load_instruments, load_yaml
+from terminal.strategy import COSTS, RISK, check_lookahead, load_folder, load_instruments, load_yaml
 
 ROOT = Path(__file__).resolve().parent.parent
-LIMITS = {"pip": (1e-6, 10), "spread": (0, 1000), "slippage": (0, 100), "commission": (0, 1000), "lot": (1, 1e7),
-          "funding_long": (-50, 50), "funding_short": (-50, 50), "spread_factor": (0, 10), "risk": (0.0001, 0.1),
-          "vol_target": (0.01, 1), "max_leverage": (1, 500), "equity": (100, 1e9), "written": (0, 1e11)}
+LIMITS = {**COSTS, "spread_factor": (0, 10), "risk": RISK[:2], "vol_target": (0.01, 1), "max_leverage": (1, 500),
+          "equity": (100, 1e9), "written": (0, 1e11)}
+CALLED = {"funding_long": "The overnight cost of a long", "funding_short": "The overnight cost of a short",
+          "vol_target": "The wanted volatility", "max_leverage": "The largest leverage", "equity": "The account at the start"}
 CHOICES = {"kind": ("risk", "volatility"), "file_spread": (True, False)}
 SHOWN = "name", "text", "params", "defaults", "uses_kronos"
 HORIZONS = 1, 3, 6, 12, 24, 48                          # bars ahead at which Kronos is judged
@@ -92,7 +93,8 @@ def section(body, name):
 def number(name, value):
     low, high = LIMITS[name]
     if isinstance(value, bool) or not isinstance(value, int | float) or not low <= value <= high:
-        raise Refused(f"{name.replace('_', ' ').capitalize()} must be a number from {low:,g} to {high:,g}.", field=name)
+        called, shown = CALLED.get(name, name.replace("_", " ").capitalize()), "{:.0%}" if name == "vol_target" else "{:,.10g}"
+        raise Refused(f"{called} must be a number from {shown.format(low)} to {shown.format(high)}.", field=name)
     return float(value)
 
 
@@ -194,9 +196,7 @@ class Api:
         strategy, wanted = self.strategy(section(body, "strategy")), {}
         if body.get("dataset") and strategy.uses_kronos:
             bars = at_step(self.dataset(body["dataset"]).bars, strategy.timeframe)
-            for params in strategy.grid():
-                for h, where in strategy.wanted(bars, params).items():
-                    wanted[h] = wanted.get(h, False) | where
+            wanted = validate.wanted(bars, strategy, strategy.grid())
         return {**{k: getattr(strategy, k) for k in SHOWN if k != "text"}, "horizons": strategy.horizons(),
                 "forecasts": sum(int(where.sum()) for where in wanted.values()),
                 "seconds": sum(where.sum() * strategy.kronos.seconds(h) for h, where in wanted.items())}
@@ -331,7 +331,7 @@ class Api:
         """Puts a finished backtest into the research log and returns its id."""
         net, daily, dataset = result["figures"]["net"], result.pop("daily", None), self.dataset(spec["dataset"])
         summary = {"name": spec["strategy"]["name"], "symbol": dataset.symbol, "step": spec["step"],
-                   "verdict": result["verdict"]["word"], "basis": result["basis"],
+                   "verdict": result["verdict"]["word"],
                    **{k: net[k] for k in ("trades", "expectancy_r", "growth", "max_drawdown")}}
         return self.store.save_run(kind, spec, clean(summary), clean({**result, "data": about(dataset)}), daily)
 
@@ -343,10 +343,19 @@ class Api:
                 if r["kind"] != "accuracy"]
 
     def run(self, _, key):
+        """A run as it was stored, except that its locked prices may have been opened since."""
         run = self.store.run(key)
         if run is None:
             raise Refused("There is no such run.", 404)
-        return {**run["result"], **{k: run[k] for k in ("id", "created", "kind", "spec")}}
+        result = run["result"]
+        if result.get("holdout", {}).get("state") == "locked":
+            lock = self.store.holdout(result["data"]["symbol"])
+            if lock and lock["run"]:
+                result["holdout"] |= {"state": "seen", "run": lock["run"]}
+                note = validate.TRIED if key in lock["runs"] else validate.SEEN
+                for said, words in (result["holdout"], "note"), (result["verdict"]["reasons"][-1], "text"):
+                    said[words] = said[words].replace(validate.KEPT, note)
+        return {**result, **{k: run[k] for k in ("id", "created", "kind", "spec")}}
 
     def replay(self, _, key, n):
         """What Kronos said when it decided trade `n`, read back from the store and never worked out again."""

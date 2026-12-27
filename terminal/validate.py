@@ -23,6 +23,9 @@ RANDOM_RUNS, RANDOM_DAYS, PICKS = 1000, 200, 5000
 FUTURES, RUIN, RUIN_TRADES = 5000, 0.30, 500
 LEVELS = 50, 75, 90, 95, 99                             # percentiles of the drawdown
 OPENED = "Tried once, with the settings chosen before them. They cannot be used for a test again."
+KEPT = "Kept back for one last test: open them once, when you have stopped changing the strategy. No figure uses them."
+TRIED = "This run was tried on them once. The result is in the list of runs. They cannot be used for a test again."
+SEEN = "Another run already looked at these prices, so they can no longer prove anything. Only newer prices can."
 ELSEWHERE = "Not worked out for the last test. The run that it belongs to has it."
 
 
@@ -519,8 +522,7 @@ def holdout(bars, held, lock):
         return {"state": "none", "first": None, "last": None, "note": note, "run": None}
     first, last = held
     seen = bool(lock and lock["run"])
-    note = ("An earlier run already looked at these prices, so they can no longer prove anything. Only newer prices can." if seen
-            else "Kept back for one last test: open them once, when you have stopped changing the strategy. No figure uses them.")
+    note = SEEN if seen else KEPT
     if last < len(bars):
         note += f" The {len(bars) - last:,} newer bars after them are not used yet."
     return {"state": "seen" if seen else "locked", "first": int(bars.time[first]), "last": int(bars.time[last - 1]), "note": note,
