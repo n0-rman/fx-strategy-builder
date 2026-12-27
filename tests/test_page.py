@@ -1,8 +1,8 @@
 """The page in a real browser, on the real server with invented prices and a stand-in for the model.
 
 Both tools share one chart. It stays as the person left it while everything around it changes."""
-import re, shutil, threading, time
-from datetime import datetime, timezone
+import json, os, re, shutil, threading, time
+from datetime import datetime, timedelta, timezone
 from functools import partial
 
 import numpy as np
@@ -46,13 +46,17 @@ window.where = () => {
 BOX = "(r => [r.x, r.y, r.width, r.height])($('#chart').getBoundingClientRect())"
 
 
+def weekend(day):
+    return day.weekday() == 5 or (day.weekday() == 4 and day.hour >= 22) or (day.weekday() == 6 and day.hour < 22)
+
+
 @pytest.fixture(scope="module")
 def prices(tmp_path_factory):
     """Invented half-hour prices in the layout of the provider's export: newest first, no header, spread in points."""
     rng, t, times = np.random.default_rng(5), int(datetime(2026, 12, 18, 21, 30, tzinfo=timezone.utc).timestamp()), []
     while len(times) < 6000:
         day = datetime.fromtimestamp(t, timezone.utc)
-        if not (day.weekday() == 5 or (day.weekday() == 4 and day.hour >= 22) or (day.weekday() == 6 and day.hour < 22)):
+        if not weekend(day):
             times.append(day)
         t -= 1800
     n = len(times)
@@ -152,7 +156,8 @@ def backtest(page, strategy="ema_cross_kronos_both"):
 
 
 def choose(page, strategy):
-    page.js(f"$('#strategy').value = '{strategy}.yaml'; $('#strategy').onchange()")
+    page.js(f"""$('#strategy').value = [...$('#strategy').options].find(o => o.value.startsWith('{strategy}.')).value;
+        $('#strategy').onchange()""")
 
 
 def pick(page, n):
@@ -458,3 +463,299 @@ def test_the_printed_report_is_one_page(page, monkeypatch):
     page.until("$('#title').textContent.includes('both') && $('#verdict').textContent")
     sheets.append(printed())
     assert [pages for pages, _ in sheets] == [1, 1, 1] and min(size for _, size in sheets) >= 7.5, sheets
+
+
+# ---------- paper trading ----------
+
+@pytest.fixture
+def later(page, prices, tmp_path, monkeypatch):
+    """Lets time pass: a minute after `bars` more prices are over, the person loads the new file. With `moved` all its prices are
+    a little higher. The clock begins a minute after the end of the backtest. Afterwards nothing trades any more."""
+    rows, clock = prices.read_text().splitlines()[::-1], [0]
+    end = datetime.strptime(rows[-1][:16], "%Y-%m-%d,%H:%M").replace(tzinfo=timezone.utc)
+    monkeypatch.setattr(server.api, "now", lambda: clock[0])
+
+    def go_on(bars, moved=0):
+        day, price, rng, new = end, float(rows[-1].split(",")[5]), np.random.default_rng(8), []
+        while len(new) < bars:
+            day += timedelta(minutes=30)
+            if not weekend(day):
+                last, price = price, price * np.exp(rng.normal(0, 6e-4))
+                high, low = max(last, price) + 2e-4, min(last, price) - 2e-4
+                new.append(f"{day:%Y-%m-%d,%H:%M},{last:.5f},{high:.5f},{low:.5f},{price:.5f},900,8")
+        clock[0] = day.timestamp() + 1860
+        if bars:
+            cells = [row.split(",") for row in reversed(rows + new)]
+            lines = [",".join([*c[:2], *(f"{float(x) + moved:.5f}" for x in c[2:6]), *c[6:]]) for c in cells]
+            file = tmp_path / f"EURUSD_{bars}.csv"
+            file.write_text("\n".join(lines) + "\n")
+            os.utime(file, (clock[0], clock[0]))                 # bars after the file was saved would be left out
+            page.js("go('backtester/inputs'); window.kept = false; addEventListener('stored', () => { kept = true; })")
+            page.upload("#file", file)
+            page.until("kept")
+    go_on(0)
+    yield go_on
+    server.api.press({"action": "stop"})
+
+
+def sessions():
+    return server.api.papers(None)
+
+
+def line(page):
+    """What the line that stays in sight says, with its button."""
+    return page.js(r"$('#paper').checkVisibility() ? $('#paper').innerText.replace(/\s+/g, ' ').trim() : ''")
+
+
+def says(page, text):
+    page.until(f"$('#paper').innerText.replace(/\\s+/g, ' ').includes({json.dumps(text)})")
+
+
+def word(page):
+    return page.js("$('#panel .word').textContent")
+
+
+def table(page, name):
+    """The rows of the table with this heading, as text."""
+    rows = page.js(f"""[...$$('#panel table').find(t => t.caption.textContent.startsWith('{name}')).tBodies[0].rows]
+        .map(r => [...r.cells].map(c => c.innerText))""")
+    return [[cell.replace("\u2212", "-") for cell in row] for row in rows]
+
+
+def tight(run, alert, stop):
+    """The backtest as if it had only known small falls."""
+    run["monte_carlo"]["year_drawdown_r"] = {"95": alert, "99": stop}
+    server.api.store._ask("UPDATE runs SET result = ? WHERE id = ?", json.dumps(run), run["id"])
+
+
+def test_paper_trading_from_start_to_stop(page, later):
+    """Started in its tab, carried on by a newer price file, stopped in the line that is in sight everywhere. The chart has no
+    part in it, and a reload forgets nothing."""
+    run, first = backtest(page, "bollinger_fade"), where(page)
+    page.click("#t-paper")
+    limits = [f"{run['monte_carlo']['year_drawdown_r'][level]:.2f} R" for level in ("95", "99")]
+    assert word(page) == "Not started" and page.js("$$('#panel dd').map(d => d.textContent)") == limits and line(page) == ""
+    page.click("#panel [data-paper=start]")
+    says(page, "Paper: bollinger_fade Waiting for prices Stop")
+    assert word(page) == "Waiting for prices" and page.js("document.activeElement.textContent") == "Waiting for prices"
+    assert where(page) == first
+
+    later(748)
+    says(page, "Running, fall now")
+    page.click("#back")
+    assert where(page) == first
+    session, = [s for s in sessions() if s["state"] != "stopped"]
+    trades, still = session["trades"], [session["open"]]
+    assert len(trades) > 30 and line(page) == f"Paper: bollinger_fade Running, fall now {session['fall']:.2f} R Stop"
+    figures = {row[0]: row[1:] for row in table(page, "Paper and backtest")}
+    assert figures["Trades"] == [str(len(trades)), str(len(run["trades"]))]
+    assert figures["Sum of all trades"][0] == f"{sum(t['r'] for t in trades):+.2f} R"
+    listed = table(page, "Trades on paper")
+    assert [row[1] for row in listed] == [f"{t['r']:+.2f}" for t in still + trades[::-1]]
+    assert [row[3] == "Open" for row in listed] == [True] + [False] * len(trades)
+    last = f"{datetime.fromtimestamp(session['last'], timezone.utc):%Y-%m-%d %H:%M}"
+    assert [row[1] for row in table(page, "What happened")] == [
+        f"EURUSD_748.csv brought 748 bars, up to {last}.", "You started it."]
+    assert page.js("$('#panel .now span').textContent") == session["curve"]["day"][-1]
+    gauge = page.js("[$('.gauge i').style.width, $('.gauge b').style.left].map(parseFloat)")
+    full = session["limits"]["99"] / 100
+    assert gauge == pytest.approx([session["fall"] / full, session["limits"]["95"] / full], abs=.01)
+
+    tab(page, "forecaster")
+    page.click("#paper .btn")
+    says(page, "Stopped. Nothing trades on paper any more. OK")
+    assert {s["state"] for s in sessions()} == {"stopped"}
+    page.js("$('#paper .btn').focus(); $('#paper .btn').click()")
+    assert line(page) == "" and page.js("document.activeElement === $('[data-view=workspace] h1')")
+    tab(page, "backtester")
+    assert word(page) == "Stopped" and where(page) == first
+    later(760)
+    page.click("#back")
+    assert [row[3] for row in table(page, "Trades on paper")[:2]] == ["Stopped by you", listed[1][3]]
+    page.click("#panel [data-paper=start]")
+    says(page, "Waiting for prices Stop")
+    page.click("#t-runs")
+    reload(page)
+    says(page, "Paper: bollinger_fade Waiting for prices Stop")
+    page.until("$('#title').textContent.includes('bollinger_fade')")
+    for address in ("forecaster/inputs", "backtester/inputs"):
+        page.js(f"go('{address}')")
+        page.click("#paper .link")
+        page.until("location.hash === '#/backtester/workspace' && $('#panel .word')?.textContent === 'Waiting for prices'")
+        assert page.js("document.activeElement === $('#panel .word') && scrollY > 200")
+
+
+def test_the_stop_button_is_in_sight_everywhere(page, later):
+    """On every view, wherever the page is scrolled to, over everything else and large enough for a finger. Run stays above it.
+    Only the terms come before it, as before everything else."""
+    backtest(page, "bollinger_fade")
+    page.click("#t-paper")
+    page.click("#panel [data-paper=start]")
+    says(page, "Waiting")
+    later(760)
+    says(page, "Running")
+    seen = """(({x, y, width, height}) => width >= 43.5 && height >= 43.5 && [[x + 1, y + 1], [x + width - 1, y + height - 1]]
+        .every(corner => document.elementFromPoint(...corner) === $('#paper .btn')))($('#paper .btn').getBoundingClientRect())"""
+    above = "$('.runbar').getBoundingClientRect().bottom <= $('#paper').getBoundingClientRect().top + 1"
+    wide = "document.documentElement.scrollWidth - document.documentElement.clientWidth"
+    cut = "$$('.sets .scroll').filter(b => b.offsetParent && b.scrollWidth > b.clientWidth + 1).length"
+    try:
+        for width, height in ((360, 780), (768, 1024), (1280, 900), (1920, 1080)):
+            page.resize(width, height, phone=width < 1000)
+            for address in ("forecaster/inputs", "backtester/inputs", "forecaster/workspace", "backtester/workspace"):
+                page.js(f"go('{address}')"); settled(page)
+                for down in (0, 400, 100_000):
+                    page.js(f"scrollTo(0, {down})")
+                    assert page.js(seen), (width, address, down)
+                    assert "inputs" not in address or page.js(above), (width, address, down)
+                assert page.js(wide) == 0, (width, address)
+            assert word(page) == "Running" and (width < 768 or page.js(cut) == 0), width
+        page.js("sessionStorage.clear()")
+        reload(page)
+        page.until("view === 'terms' && !$('#paper').hidden")
+        assert line(page) == ""
+        accept(page)
+        assert line(page).startswith("Paper: bollinger_fade Running")
+    finally:
+        page.resize(1280, 900)
+
+
+def test_an_alert_stands_out_and_the_automatic_stop_waits_for_the_person(page, later):
+    run = backtest(page, "bollinger_fade")
+    tight(run, 8.0, 10.0)
+    page.click("#t-paper")
+    page.click("#panel [data-paper=start]")
+    says(page, "Waiting")
+    black = "getComputedStyle($('#paper')).backgroundColor === 'rgb(0, 0, 0)'"
+    assert not page.js(black)
+    later(700)
+    says(page, "Alert, fall now 8.29 R Stop")
+    assert page.js(black)
+    later(800)
+    says(page, "Stopped by itself, fall now 10.34 R OK")
+    assert page.js(black)
+    page.click("#back")
+    assert word(page) == "Stopped by itself"
+    assert any(row[1].startswith("It stopped by itself: it had fallen") for row in table(page, "What happened"))
+    page.click("#paper .btn")
+    page.until("$('#paper').hidden")
+    assert word(page) == "Stopped" and page.js("$('#panel [data-paper]').textContent") == "Start again"
+
+
+def test_a_price_file_that_does_not_fit_is_pointed_out(page, later):
+    backtest(page, "bollinger_fade")
+    page.click("#t-paper")
+    page.click("#panel [data-paper=start]")
+    says(page, "Waiting")
+    later(300, moved=0.0005)
+    says(page, "Paper: bollinger_fade Last price file not used")
+    page.click("#back")
+    assert "EURUSD_300.csv was not used" in page.js("$('#panel .notice').textContent") and word(page) == "Waiting for prices"
+    later(310)
+    says(page, "Running")
+    page.click("#back")
+    assert not page.js("$('#panel .notice')")
+
+
+def test_several_strategies_on_paper(page, later, monkeypatch):
+    """The line counts them and stops all of them; each one leads to the others. Whoever comes back after more than an hour sees
+    what another window has done meanwhile, and how old the last price is by now."""
+    runs = [backtest(page, strategy) for strategy in ("ema_cross_kronos_both", "bollinger_fade")]
+    page.click("#t-paper")
+    page.click("#panel [data-paper=start]")
+    says(page, "Paper: bollinger_fade")
+    assert "about 1 minute old" in page.js("$('#panel').textContent")
+    server.api.press({"action": "start", "run": runs[0]["id"]})
+    page.js("document.dispatchEvent(new Event('visibilitychange'))")
+    settled(page)
+    assert line(page) == "Paper: bollinger_fade Waiting for prices Stop"
+    now = server.api.now()
+    monkeypatch.setattr(server.api, "now", lambda: now + 9 * 86_400)
+    page.js("(now => { Date.now = () => now() + 4e6; })(Date.now.bind(Date))")
+    page.js("document.dispatchEvent(new Event('visibilitychange'))")
+    says(page, "Paper: 2 strategies 2 waiting for prices Stop all")
+    assert "about 9 days old" in page.js("$('#panel').textContent")
+    others = page.js("$$('#panel [data-session]').map(b => b.dataset.session)")
+    assert others[0] == runs[0]["id"] and runs[1]["id"] not in others
+    page.click(f"#panel [data-session='{runs[0]['id']}']")
+    page.until("$('#title').textContent.includes('ema_cross') && $('#panel .word')?.textContent === 'Waiting for prices'")
+    page.click("#panel [data-paper=stop]")
+    says(page, "Paper: bollinger_fade Waiting for prices Stop")
+    assert word(page) == "Stopped" and {s["name"]: s["state"] for s in sessions()[:2]} == {
+        "bollinger_fade": "waiting", "ema_cross_kronos_both": "stopped"}
+    page.click("#panel [data-paper=start]")
+    says(page, "Paper: 2 strategies")
+    page.click("#paper .btn")
+    says(page, "Stopped. Nothing trades on paper any more. OK")
+    assert {s["state"] for s in sessions()} == {"stopped"}
+
+
+def test_the_most_urgent_strategy_comes_first(page, later):
+    """One that cannot go on stands before one that waits, and the line leads to it."""
+    runs = [backtest(page, strategy) for strategy in ("ema_cross_kronos_both", "bollinger_fade")]
+    for run in runs:
+        server.api.press({"action": "start", "run": run["id"]})
+    server.api.store.save_paper({**server.api.store.paper(runs[0]["id"]), "error": "Its strategy file has changed."})
+    reload(page)
+    says(page, "Paper: 2 strategies 1 cannot go on, 1 waiting for prices Stop all")
+    assert page.js("$('#paper').matches('.loud')")
+    page.click("#paper .link")
+    page.until("$('#panel .word')?.textContent === 'Cannot go on'")
+    assert "Its strategy file has changed." in page.js("$('#panel').textContent")
+
+
+def test_an_older_answer_does_not_undo_a_stop(page, later, monkeypatch):
+    backtest(page, "bollinger_fade")
+    page.click("#t-paper")
+    page.click("#panel [data-paper=start]")
+    says(page, "Waiting")
+    handle, slow = server.api.handle, threading.Event()
+
+    def late(method, path, given):
+        reply = handle(method, path, given)
+        if (method, path) == ("GET", "/api/paper"):
+            slow.set()
+            time.sleep(.4)
+        return reply
+    monkeypatch.setattr(server.api, "handle", late)
+    page.js("dispatchEvent(new Event('stored'))")                        # as after a price file: the page asks how things stand
+    assert slow.wait(10)
+    page.click("#paper .btn")
+    says(page, "Stopped. Nothing trades on paper any more. OK")
+    time.sleep(.5)
+    assert line(page) == "Stopped. Nothing trades on paper any more. OK"
+
+
+def test_a_drawdown_that_never_was_zero_stays_in_its_box(page):
+    """A short account can be under its highest point on every day."""
+    path = page.js("""import('./js/results.js').then(({plot}) => String(plot('Account', ['2026-12-21', '2026-12-22'],
+        [{cls: 'low', format: v => v, lines: [{values: [-.5, -.6], stroke: 'fill'}]}], () => '')))""")
+    drawn = [float(x) for x in re.findall(r"[-\d.]+", re.search(r'class="fill" d="([^"]+)"', path)[1])]
+    assert min(drawn) == 0 and max(drawn) == 100
+
+
+def test_what_the_server_refuses_is_said_and_can_be_tried_again(page, later, monkeypatch):
+    run = backtest(page, "bollinger_fade")
+    page.click("#t-paper")
+    with monkeypatch.context() as patch:
+        patch.setattr(server.api, "now", lambda: run["data"]["last"] - 86_400)
+        page.click("#panel [data-paper=start]")
+        says(page, "Check the clock of this computer. OK")
+    assert [error for error in page.errors() if "400" not in error] == []
+    page.click("#paper .btn")
+    assert line(page) == "" and word(page) == "Not started" and not page.js("$('#panel [data-paper]').disabled")
+    page.click("#panel [data-paper=start]")
+    says(page, "Waiting")
+
+
+def test_the_locked_prices_lead_back_to_their_backtest(page, later):
+    run = backtest(page, "bollinger_fade")
+    result = {**run, "holdout": {"state": "seen", "first": run["data"]["first"], "last": run["data"]["last"], "note": ""}}
+    held = server.api.store.save_run("holdout", {**run["spec"], "study": run["id"]}, {}, result)
+    page.js(f"sessionStorage.setItem('fx_run', '{held}')")
+    reload(page)
+    page.until("$('#verdict').textContent.includes('Holdout')")
+    page.click("#t-paper")
+    assert word(page) == "Not from here" and not page.js("$('#panel [data-paper]')")
+    page.click("#panel [data-session]")
+    page.until("$('#panel .word')?.textContent === 'Not started'")

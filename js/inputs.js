@@ -68,7 +68,10 @@ async function store() {
   }
   $('#stored-as').innerHTML = html`<p class="small mut">Checking the data ...</p>`;
   const asked = {name: S.file, written: S.saved, symbol: $('#symbol').value, clock, spread_unit: $('#spread_unit').value || null, columns: draft.columns};
-  sending = api('datasets', asked, stop.signal).then(keep, e => {
+  sending = api('datasets', asked, stop.signal).then(reply => {
+    keep(reply);
+    dispatchEvent(new Event('stored'));              /* paper trading goes on with newer prices */
+  }, e => {
     if (e.name === 'AbortError') return;
     if (e.choices) ask(e);
     else $('#stored-as').innerHTML = html`<p class="bad" role="alert">${e.message}</p>${quality(e.quality, true)}`;

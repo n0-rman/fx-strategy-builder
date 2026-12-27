@@ -1,5 +1,6 @@
-/* Results as HTML: the live forecast, a finished run with its tabs and curves, one trade, the printed page. Nothing here asks the server or changes anything. */
-import {NONE, change, count, day, fall, html, inR, lbl, num, period, share, signed, span, table, when, whole} from './common.js';
+/* Results as HTML: the live forecast, a finished run with its tabs and curves, one trade, paper trading, the printed page. Nothing here asks the server or
+   changes anything. */
+import {NONE, about, change, count, day, fall, html, inR, lbl, num, period, share, signed, span, table, when, whole} from './common.js';
 
 const mean = list => list.reduce((a, b) => a + b, 0) / list.length;
 const middle = list => list.length ? [...list].sort((a, b) => a - b)[list.length >> 1] : null;
@@ -108,7 +109,7 @@ function dayMarks(days) {                            /* first days of a month, q
 export function plot(label, days, boxes, say) {
   const last = days.length - 1 || 1, x = i => +(i / last * 100).toFixed(2);
   return html`<div class="plot" role="slider" tabindex="0" aria-label="${label}" aria-valuemin="0" aria-valuemax="${last}"><p class="now"><span>${days.at(-1)}</span>${say(days.length - 1)}</p>${boxes.map(({cls, lines, format}) => {
-    const all = lines.flatMap(l => l.values), marks = ticks(Math.min(...all), Math.max(...all)), top = marks.at(-1), y = v => +((top - v) / (top - marks[0]) * 100).toFixed(2);
+    const all = lines.flatMap(l => l.stroke === 'fill' ? [0, ...l.values] : l.values), marks = ticks(Math.min(...all), Math.max(...all)), top = marks.at(-1), y = v => +((top - v) / (top - marks[0]) * 100).toFixed(2);
     return html`<div class="pic ${cls}"><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path class="rule" d="${marks.map(m => `M0 ${y(m)}H100`).join('')}"/>${lines.map(l =>
       html`<path class="${l.stroke}" d="M${l.values.map((v, i) => x(i) + ' ' + y(v)).join('L')}${l.stroke === 'fill' ? `L100 ${y(0)}L0 ${y(0)}Z` : ''}"/>`)}</svg>${marks.map(m => html`<span style="top:${y(m)}%">${format(m)}</span>`)}</div>`;
   })}<div class="days">${dayMarks(days).map(([i, text]) => html`<span style="left:${x(i)}%">${text}</span>`)}</div><i class="hair" hidden></i></div>`;
@@ -140,8 +141,9 @@ const account = run => plot('Account by day', run.curve.day, [
 /* ---------- one trade, under the chart ---------- */
 const places = run => Math.max(1, Math.round(1 - Math.log10(run.spec.costs.pip)));       /* decimals of a price: a tenth of a pip */
 export const hint = run => html`<p class="small mut">${count(run.trades.length, 'trade')} are marked in the chart. Choose one there, or in the list under Trades, to see what the rule saw at that moment.</p>`;
+const cell = (label, value) => html`<div><dt>${label}</dt><dd>${value}</dd></div>`;
 export function trade(run, t) {
-  const price = v => v.toFixed(places(run)), f = t.said, end = f && f.times.length - 1, cell = (label, value) => html`<div><dt>${label}</dt><dd>${value}</dd></div>`;
+  const price = v => v.toFixed(places(run)), f = t.said, end = f && f.times.length - 1;
   const where = f && (t.then > f.high[end] ? 'above' : t.then < f.low[end] ? 'below' : 'inside');
   return html`<div class="row"><h3>Trade ${t.n}</h3><p>${t.side > 0 ? 'Long' : 'Short'}, ${EXITS[t.reason] || t.reason}, ${inR(t.r)}</p>
       <span class="seg end"><button data-go="-1">Previous</button><button data-go="1">Next</button><button data-go="0">Close</button></span></div>
@@ -165,7 +167,7 @@ export function performance(run) {
 }
 
 const FILTERS = [['side', 'Side', v => v > 0 ? 'Long' : 'Short'], ['session', 'Session'], ['weekday', 'Weekday'], ['volatility', 'Volatility'], ['reason', 'Exit', v => EXITS[v] || v]];
-const EXITS = {stop: 'Stop', gap: 'Gap past the stop', target: 'Target', signal: 'Exit rule', end: 'End of the data'};
+const EXITS = {stop: 'Stop', gap: 'Gap past the stop', target: 'Target', signal: 'Exit rule', end: 'End of the data', hand: 'Stopped by you'};
 const ORDER = ['Rollover', 'Asia', 'London', 'Overlap', 'New York', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Low', 'Normal', 'High'];
 
 export function trades(run) {
@@ -238,8 +240,8 @@ function holdout(run) {
       <button class="btn ghost" data-unlock="ask">Unlock the holdout</button></div>`
     : h.run && h.run !== run.id && html`<button class="btn ghost" data-open="${h.run}">Open its result</button>`}`;
 }
+const part = (heading, about, content) => html`<section class="stack"><h3>${heading}</h3>${about && html`<p class="small">${about}</p>`}${content}</section>`;
 export function robustness(run) {
-  const part = (heading, about, content, cls = '') => html`<section class="stack ${cls}"><h3>${heading}</h3>${about && html`<p class="small">${about}</p>`}${content}</section>`;
   return html`<div class="sets">
     ${part('Windows', 'A setting that only fits the past fails on the next months. So each window is traded with settings chosen before it.', windows(run))}
     ${part('Neighbouring settings', 'A real effect also works with slightly different settings. A single dark cell is luck.', heatmap(run.heatmap))}
@@ -277,6 +279,75 @@ export function comparison(reply, log) {
 }
 export const saysAccount = run => i => html`<span>${key('')}Net ${whole(run.curve.net[i])}</span><span>${key('thin')}Gross ${whole(run.curve.gross[i])}</span><span>Drawdown ${fall(run.curve.drawdown[i])}</span>`;
 export const saysCompared = reply => i => reply.curves.map((c, k) => html`<span>${key(STROKES[k])}${String.fromCharCode(65 + k)} ${num(c[i] / c[0] * 100, 1)}</span>`);
+
+/* ---------- paper trading ---------- */
+const pair = s => `${s.symbol} ${lbl(s.step / 60)}`;
+const STATES = {                                     /* of a session, the most urgent first: the word and what it means */
+  limit: ['Stopped by itself', () => 'It fell further than 99 of 100 simulated years did, so it opens nothing more until you start it again.'],
+  error: ['Cannot go on', s => s.error],
+  alert: ['Alert', () => 'It has fallen further than 19 of 20 simulated years did. That can be bad luck, but a strategy that has stopped working begins like this too.'],
+  running: ['Running', s => `It goes on with every newer file of ${pair(s)} that you load. Nothing is bought or sold.`],
+  waiting: ['Waiting for prices', s => `It trades only what comes after the moment you pressed Start. Press "Edit inputs" and load a newer file of ${pair(s)}.`],
+  stopped: ['Stopped', s => `It opens nothing more until you start it again.${s.open ? ' The open trade closes at the first price that comes in.' : ''}`],
+};
+export const idle = s => ['limit', 'stopped'].includes(s.state);
+const HAPPENED = {
+  start: () => 'You started it.',
+  stop: () => 'You stopped it.',
+  prices: e => html`${e.name} brought ${count(e.bars, 'bar')}, up to <time>${when(e.last)}</time>.${e.differ > 0 && ` ${count(e.differ, 'older bar')} in it did not match. The session keeps what it had seen.`}`,
+  refused: e => `${e.name} was not used. ${e.text}`,
+  alert: e => `Alert: it had fallen ${num(e.fall)} R.`,
+  limit: e => `It stopped by itself: it had fallen ${num(e.fall)} R.`,
+};
+const local = t => when(t - new Date(t * 1000).getTimezoneOffset() * 60);
+const brief = s => STATES[s.state][0] + (['limit', 'alert', 'running'].includes(s.state) ? `, fall now ${num(s.fall)}\u00a0R` : '');
+
+/* What stands beside the Stop button that is always in sight. It leads to the most urgent session. */
+export function strip(on) {
+  const kinds = Object.keys(STATES).map(state => on.filter(s => s.state === state)).filter(list => list.length), [[first]] = kinds;
+  const [name, text] = on.length > 1 ? [`${on.length} strategies`, kinds.map(list => `${list.length} ${STATES[list[0].state][0].toLowerCase()}`).join(', ')]
+    : [first.name, first.log.findLast(e => e.name)?.kind === 'refused' ? 'Last price file not used' : brief(first)];
+  return html`<button class="link" data-session="${first.run}"><b>Paper: ${name}</b> <span>${text}</span></button>`;
+}
+
+function offer(run, lines) {                          /* before Start: what paper trading is */
+  if (run.kind === 'holdout') return html`<section class="stack"><h3 class="word">Not from here</h3><p>This is the look at the locked prices. Paper trading starts from the backtest it belongs to.</p>
+    <button class="btn ghost" data-session="${run.spec.study}">Go to that backtest</button></section>`;
+  if (!lines) return html`<section class="stack"><h3 class="word">Too few trades</h3><p>Paper trading needs a backtest with at least 30 trades, to know how far the strategy falls in a normal year. This one has ${run.figures.net.trades}.</p></section>`;
+  const used = Object.entries(run.strategy.used || {}).map(([name, value]) => `${name} ${value}`).join(', ');
+  return html`<section class="stack"><h3 class="word" tabindex="-1">Not started</h3>
+    <p>Paper trading goes on with this strategy on prices that are still to come. Nothing is bought or sold. The settings stay as the backtest left them${used && ': ' + used}.</p>
+    ${run.verdict.word !== 'Passes these tests' && html`<p>The backtest says: ${run.verdict.word}. Paper trading does not make that better, it only shows what comes next.</p>`}
+    <dl class="cells three">${lines}</dl><p class="small mut">Both come from ${whole(run.monte_carlo.runs)} simulated years of this backtest: 1 of 20 fell further than the alert, 1 of 100 further than the stop. 1 R is the money at risk in a trade.</p>
+    <button class="btn" data-paper="start">Start</button></section>`;
+}
+function session(s, lines) {
+  const [word, means] = STATES[s.state], limit = s.limits[99], width = r => Math.min(100, r / limit * 100) + '%';
+  const file = s.log.findLast(e => e.name), odd = file && (file.kind === 'refused' || file.differ > 0);
+  return html`<section class="stack"><h3 class="word" tabindex="-1">${word}</h3><p>${means(s)}</p>${odd && html`<p class="notice">${HAPPENED[file.kind](file)}</p>`}
+    <dl class="cells three">${cell('Fall now', num(s.fall) + ' R')}${lines}</dl>
+    <div class="gauge" role="meter" aria-label="Fall" aria-valuemin="0" aria-valuemax="${limit}" aria-valuenow="${Math.min(s.fall, limit)}" aria-valuetext="${num(s.fall)} R of ${num(limit)} R"><i style="width:${width(s.fall)}"></i><b style="left:${width(s.limits[95])}"></b></div>
+    <p class="small mut">The fall is how far it is below its highest point since Start, in R, after every closed trade.${idle(s) && ' It begins at zero when you start again.'}</p>
+    <p class="small">The last price it knows is ${about(s.age)} old: the bar of <time>${when(s.last)}</time>, on the clock of your file.</p>
+    ${idle(s) ? html`<button class="btn" data-paper="start">Start again</button>` : html`<button class="btn ghost" data-paper="stop">Stop</button>`}</section>`;
+}
+function traded(run, s) {                             /* its figures beside those of the backtest, its account, its trades */
+  const at = places(run), list = [...s.open ? [s.open] : [], ...s.trades.toReversed()];
+  const rows = [['Days', f => whole(f.years * 365.25)], ...pickFigures('Trades', 'Win rate', 'Average per trade', '95% range of that average', 'Sum of all trades', 'Growth of the account', 'Deepest drawdown', 'Longest losing streak')];
+  return html`<div>${table(html`<b>Paper and backtest</b>Both after costs.`, ['', 'Paper', 'Backtest'], rows.map(([label, show]) => [label, show(s.figures.net), show(run.figures.net)]), {note: s.why.expectancy_r})}</div>
+    ${s.curve.day.length > 1 && html`<div class="wide stack"><p class="small mut">The account on paper by day, open trades included. Below it the drawdown.</p>${account(s)}</div>`}
+    ${list.length > 0 && html`<div>${table(html`<b>Trades on paper</b>The newest first, on the clock of your file.${s.open && ' The grey one is still open, at the last price. It does not count yet.'}`, ['Entry', 'Net R', 'Side', 'Exit', 'In', 'Out'],
+      list.map(t => Object.assign([when(t.entry_time), signed(t.r), t.side > 0 ? 'Long' : 'Short', t === s.open ? 'Open' : EXITS[t.reason], num(t.entry, at), num(t.exit, at)], {cls: t === s.open && 'few'})), {left: [2, 3], cls: 'tall'})}</div>`}`;
+}
+export function paper(run, sessions) {
+  const s = sessions.find(s => s.run === run.id), others = sessions.filter(x => x !== s), limits = s ? s.limits : run.monte_carlo?.year_drawdown_r;
+  const lines = limits && [cell('Alert at', num(limits[95]) + ' R'), cell('Stops at', num(limits[99]) + ' R')];
+  return html`<div class="sets">${s ? session(s, lines) : offer(run, lines)}${s?.figures && traded(run, s)}
+    ${s && html`<div>${table(html`<b>What happened</b>The newest first, on your clock.`, ['', ''], s.log.toReversed().map(e => [local(e.at), HAPPENED[e.kind](e)]), {left: [1], cls: 'tall words'})}</div>`}
+    ${part('What it cannot tell you', '', html`<p>It is slow to notice trouble. If a strategy that earned 0.15 R a trade stopped working today, the alert would come within a year only 18% of the time with 40 trades a year, 30% with 100 and 42% with 200. This one makes about ${whole(run.figures.net.per_year)} a year.</p>
+      <p>In 1 of 20 years the alert comes although nothing has changed. And no alert does not mean that it works.</p>`)}
+    ${others.length > 0 && part('Other strategies on paper', '', others.map(o => html`<p><button class="link" data-session="${o.run}">${pair(o)}, ${o.name}</button><br>Started on ${day(o.log[0].at)}. ${brief(o)}</p>`))}</div>`;
+}
 
 /* ---------- the printed page ---------- */
 const first = (list, n, what) => [list.slice(0, n), list.length > n && `And ${count(list.length - n, what)} more in the terminal.`];

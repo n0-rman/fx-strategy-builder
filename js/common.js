@@ -45,7 +45,7 @@ export const span = m => m < 60 ? count(m, 'minute') : m < 1440 ? count(m / 60, 
 export const when = t => new Date(t * 1000).toISOString().slice(0, 16).replace('T', ' ');
 export const day = t => when(t).slice(0, 10);
 export const period = (a, b) => html`<time>${day(a)}</time> to <time>${day(b)}</time>`;
-export const about = s => s < 60 ? 'less than a minute' : s < 5400 ? 'about ' + count(Math.round(s / 60), 'minute') : 'about ' + count(+(s / 3600).toFixed(1), 'hour');
+export const about = s => s < 60 ? 'less than a minute' : 'about ' + (s < 5400 ? count(Math.round(s / 60), 'minute') : s < 129600 ? count(+(s / 3600).toFixed(1), 'hour') : count(Math.round(s / 86400), 'day'));
 
 /* What this browser tab still knows after a reload. Without storage it starts empty. */
 export const remember = (key, value) => { try { sessionStorage.setItem(key, value); } catch { /* storage is switched off */ } };

@@ -6,7 +6,7 @@ import {adopt, known, prices, problem, ready, refuse, stamp, start} from './inpu
 import * as show from './results.js';
 
 const MAX_CONTEXT = 1024;                            /* bars sent to the forecast server, at most */
-const TABS = {performance: 'Performance', trades: 'Trades', robustness: 'Robustness', breakdown: 'Breakdown', runs: 'Runs'};
+const TABS = {performance: 'Performance', trades: 'Trades', robustness: 'Robustness', breakdown: 'Breakdown', paper: 'Paper trading', runs: 'Runs'};
 const shows = {};                                    /* the price file each tool shows; a tool that has none yet shows the other one's */
 const head = {forecaster: {title: 'No forecast yet', status: ''}, backtester: {title: 'No backtest yet', status: ''}};
 let live = null, asked = 0, waiting = false;         /* the forecast on screen; how often one was asked for, and whether one is on its way */
@@ -15,6 +15,7 @@ let run = null, log = [], job = null;                /* the run on screen, the l
 let inputs = null;                                   /* the inputs the run belongs to; null when the page holds others */
 let tab = 'performance', wanted = {}, rows = null;   /* the open tab, the trade filters and the trades they leave */
 let chosen = null;                                   /* the trade shown with its levels */
+let papers = [], turn = Promise.resolve(), heard = 0;     /* what trades on paper or did, the last question about it, and when it was answered */
 
 const wait = ms => new Promise(done => setTimeout(done, ms)), calm = matchMedia('(prefers-reduced-motion: reduce)');
 function say(who, text, title) {
@@ -176,14 +177,14 @@ async function follow(id) {
   else verdict(state('The run stopped', reply.error, reply.problems && html`<ul class="checks">${reply.problems.map(p => html`<li class="no"><b>fix</b><span>${problem(p)}</span></li>`)}</ul>`));
   results();
 }
-async function openRun(id, old) {
+async function openRun(id, old, on = 'performance') {
   let next, file;
   try { next = await api('runs/' + id); } catch (e) {
     if (!run) { verdict(state('This run cannot be shown', e.message)); results(); }
     return say('backtester', run ? e.message : '');
   }
   if (old || !shows.backtester) file = await prices(next.spec.dataset, next.data.step).catch(e => { say('backtester', 'The prices of this run cannot be shown. ' + e.message); return null; });
-  [run, chosen, wanted, tab] = [next, null, {}, 'performance'];
+  [run, chosen, wanted, tab] = [next, null, {}, on];
   if (file !== undefined) shows.backtester = file;
   if (file) file.title ??= `${run.data.symbol} ${lbl(file.step)}`;
   rows = shows.backtester && run.trades;             /* without its prices there is nothing to draw the trades on */
@@ -215,8 +216,9 @@ function open(name) {
     if (on) b.parentElement.scrollLeft = b.offsetLeft - (b.parentElement.clientWidth - b.offsetWidth) / 2;     /* on a phone the strip is wider than the screen */
   });
   $('#panel').setAttribute('aria-labelledby', 't-' + name);
-  $('#panel').innerHTML = {performance: show.performance, trades: show.trades, robustness: show.robustness, breakdown: () => show.breakdown(run, log), runs: () => show.runs(log, run?.id)}[name](run);
-  if (name === 'performance' && run.trades.length) show.follow($('#panel .plot'), run.curve.day, show.saysAccount(run));
+  $('#panel').innerHTML = {performance: show.performance, trades: show.trades, robustness: show.robustness, breakdown: () => show.breakdown(run, log), paper: () => show.paper(run, papers), runs: () => show.runs(log, run?.id)}[name](run);
+  const drawn = name === 'paper' ? papers.find(s => s.run === run.id) : run;
+  if ($('#panel .plot')) show.follow($('#panel .plot'), drawn.curve.day, show.saysAccount(drawn));
   if (name === 'trades' && run.trades.length) {
     $$('[data-filter]').forEach(s => { s.value = wanted[s.dataset.filter] || ''; });
     list();
@@ -240,6 +242,33 @@ async function compare() {
     scrollBoxes();
     $('#compared .plot').focus();
   } catch (e) { $('#compared').innerHTML = html`<p class="bad" role="alert">${e.message}</p>`; }
+}
+
+/* ---------- paper trading: what goes on, and the button that stops it, in sight on every view ---------- */
+/* One question at a time, so that an older answer never takes the place of a newer one. */
+const ask = body => turn = turn.catch(() => null).then(() => api('paper', body)).then(reply => { [papers, heard] = [reply, Date.now()]; });
+function strip(note) {
+  const on = papers.filter(s => s.state !== 'stopped'), [text, button] = $('#paper').children;
+  $('#paper').hidden = !on.length && !note;
+  $('#paper').classList.toggle('loud', on.some(s => ['limit', 'error', 'alert'].includes(s.state)));
+  text.innerHTML = note ? html`${note}` : on.length ? show.strip(on) : '';
+  button.textContent = on.every(show.idle) ? 'OK' : on.length > 1 ? 'Stop all' : 'Stop';
+  if (run && tab === 'paper') open(tab);
+}
+async function press(action, id) {
+  const going = !papers.every(show.idle);
+  try {
+    await ask({action, run: id});
+    strip(going && papers.every(show.idle) ? 'Stopped. Nothing trades on paper any more.' : '');
+  } catch (e) { strip(e.message); }
+}
+const watch = () => ask().then(() => strip(), () => null);
+async function openSession(id) {
+  if (tool !== 'backtester' || view !== 'workspace') go('backtester/workspace');
+  if (job?.who === 'backtester') return;             /* a run is going, and the workspace shows how far it is */
+  if (run?.id === id) open('paper'); else await openRun(id, true, 'paper');
+  $('#results').scrollIntoView();
+  $('#panel .word')?.focus({preventScroll: true});
 }
 
 /* ---------- one trade: its levels, and what Kronos said at the moment of the decision ---------- */
@@ -316,6 +345,8 @@ $('[data-view=workspace]').addEventListener('click', e => {
   if (on('test')) test();
   if (on('tab')) open(hit('tab'));
   if (on('open')) openRun(hit('open'), true).then(() => { scrollTo(0, 0); $('#title').focus(); });
+  if (on('session')) openSession(hit('session'));
+  if (on('paper')) { on('paper').disabled = true; press(hit('paper'), run.id).then(() => $('#panel .word')?.focus({preventScroll: true})); }
   if (on('trade')) choose(+hit('trade'));
   if (on('go')) step(+hit('go'));
   if (e.target.id === 'compare') compare();
@@ -326,6 +357,16 @@ $('[data-view=workspace]').addEventListener('click', e => {
   if (hit('unlock') === 'no') { open('robustness'); $('[data-unlock]').focus(); }
   if (hit('unlock') === 'yes') api('jobs', {kind: 'holdout', run: run.id}).then(reply => follow(reply.id), e => { $('#unlock').innerHTML = html`<p class="bad" role="alert">${e.message}</p>`; });
 });
+$('#paper').onclick = async e => {
+  const button = e.target.closest('button'), id = button?.dataset.session;
+  if (id) openSession(id);
+  if (!button || id) return;
+  if (papers.some(s => s.state !== 'stopped')) { button.textContent = 'Stopping ...'; await press('stop'); } else strip();
+  if ($('#paper').hidden) $(`[data-view=${view}] h1`).focus({preventScroll: true});
+};
+addEventListener('stored', watch);
+document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() - heard > 3_600_000) watch(); });      /* by now the last price is older */
+new ResizeObserver(() => document.documentElement.style.setProperty('--strip', $('#paper').offsetHeight + 'px')).observe($('#paper'));      /* "Run" stays above it */
 $('[data-view=workspace]').addEventListener('change', e => {
   if (e.target.dataset.filter) { wanted[e.target.dataset.filter] = e.target.value; list(); rows = shows.backtester && show.filtered(run, wanted); caption(); paint(); }
   if (e.target.closest('#log')) { const n = $$('#log input:checked').length; $('#compare').disabled = n < 2 || n > show.STROKES.length; }
@@ -351,6 +392,7 @@ paint();
 const setup = await start();
 log = await api('runs').catch(() => []);
 results();
+watch();
 if (draft.file && !shows.forecaster) { shows.forecaster = draft.file; say('forecaster', '', draft.file.title); paint(); recall(); }     /* the page was reloaded */
 if (setup?.job) resume(setup.job);
 else if (log.some(r => r.id === remembered('fx_run'))) openRun(remembered('fx_run'), true);

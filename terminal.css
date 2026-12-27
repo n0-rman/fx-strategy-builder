@@ -26,7 +26,7 @@ main{flex:1}
 
 h1,h2,h3{font-weight:700;line-height:1.2;margin:0}
 h1{font-size:var(--t5)}h2{font-size:var(--t4)}h3{font-size:var(--t3)}
-h1:focus{outline:none}
+:is(h1,h3):focus{outline:none}
 p,ul{margin:0;max-width:75ch}
 a{color:inherit}
 .mut{color:var(--mut)}.small{font-size:var(--t1)}h3+.small{margin-top:var(--s1)}
@@ -72,7 +72,7 @@ textarea{display:block;padding:var(--s2);line-height:1.6;resize:vertical}
 .row{display:flex;flex-wrap:wrap;gap:var(--s2) var(--s3);align-items:center}
 .row label{display:flex;align-items:center;gap:var(--s2)}.row select{width:auto}
 .bad{font-weight:700}
-.notice{border-left:3px solid var(--fg);padding-left:var(--s3)}.bar+.notice{margin-bottom:var(--s3)}
+.notice{border-left:3px solid var(--fg);padding-left:var(--s3);overflow-wrap:anywhere}.bar+.notice{margin-bottom:var(--s3)}
 .disclaimer{margin-top:var(--s4)}
 .foot{margin-top:var(--s5);padding-top:var(--s2);padding-bottom:var(--s2);border-top:1px solid var(--line);color:var(--mut);font-size:var(--t1);text-align:center}
 .foot a{display:inline-flex;align-items:center;min-height:44px;margin-left:var(--s2)}
@@ -91,7 +91,7 @@ textarea{display:block;padding:var(--s2);line-height:1.6;resize:vertical}
 .field>.why{grid-column:1/-1;padding:var(--s2) 0;border:0}
 #costs .field{grid-template-columns:minmax(0,5fr) minmax(0,3fr)}
 .answers{display:flex;flex-wrap:wrap;gap:var(--s2);margin-top:var(--s2)}
-.runbar{position:sticky;bottom:0;z-index:2;margin:0 -1px;padding:var(--s3) 1px;background:#fff;border-top:1px solid var(--line)}      /* Run is always in reach */
+.runbar{position:sticky;bottom:var(--strip,0);z-index:2;margin:0 -1px;padding:var(--s3) 1px;background:#fff;border-top:1px solid var(--line)}      /* Run is always in reach */
 .runbar p{max-width:none}#refused:not(:empty){padding-bottom:var(--s2);font-weight:700}
 .runbar .row p{flex:1 1 20rem}
 kbd{font-family:inherit}@media(pointer:coarse){kbd{display:none}}
@@ -105,6 +105,7 @@ kbd{font-family:inherit}@media(pointer:coarse){kbd{display:none}}
 #trade{margin-top:var(--s3);padding-top:var(--s3);border-top:1px solid var(--line)}#trade:empty{display:none}
 #trade>p{min-height:3em}                                                         /* two lines, also while the forecast is looked up */
 .cells{display:grid;grid-template-columns:repeat(auto-fit,minmax(8.5rem,1fr));gap:var(--s2) var(--s3);margin-bottom:0}
+.cells.three{grid-template-columns:repeat(3,minmax(0,1fr))}
 .cells dt{color:var(--mut);font-size:var(--t1)}.cells dd{margin:0;font-size:var(--t2);white-space:nowrap}
 .tb{display:flex;flex-wrap:wrap;gap:.6rem 1.25rem;align-items:center;margin-bottom:.6rem;font-size:.8rem}
 .seg{display:flex;flex-wrap:wrap;gap:.35rem .6rem;align-items:center}
@@ -173,6 +174,20 @@ progress::-webkit-progress-bar{background:#fff}progress::-webkit-progress-value{
 .filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,7.5rem),1fr));gap:var(--s2) var(--s3);font-size:var(--t2)}
 .filters label{color:var(--mut)}
 
+/* paper trading: how much of the way to the stop is gone, with a mark at the alert; and the line that stays in sight, black when it wants attention */
+.gauge{position:relative;height:.6rem;border:1px solid var(--fg)}
+.gauge i{position:absolute;inset:0 auto 0 0;background:var(--fg)}
+.gauge b{position:absolute;top:-.35rem;bottom:-.35rem;width:1px;background:var(--fg)}
+.sets>.wide{grid-column:1/-1}
+.words .data td{white-space:normal;overflow-wrap:anywhere}.words .data th{width:1px}
+@media(min-width:768px){.words .data th:first-child{white-space:nowrap}}
+#paper{position:sticky;bottom:0;z-index:4;display:flex;gap:var(--s3);align-items:center;justify-content:space-between;padding-top:var(--s2);padding-bottom:max(var(--s2),env(safe-area-inset-bottom));background:#fff;border-top:1px solid var(--fg)}
+#paper p{max-width:none;font-size:var(--t2);overflow-wrap:anywhere}
+#paper .link{display:inline-grid;align-content:center;grid-template-columns:auto auto;gap:0 var(--s3);text-decoration:none}#paper b{font-weight:400;text-decoration:underline;text-underline-offset:.2em}#paper .link:hover b{text-decoration-thickness:2px}
+#paper .btn{flex:none}
+#paper.loud{background:var(--fg);color:#fff}#paper.loud .btn{background:#fff;color:var(--fg);border-color:#fff}#paper.loud .btn:hover{background:var(--soft)}#paper.loud :focus-visible{outline-color:#fff}
+#tools[hidden]~#paper{display:none}
+
 /* where the real price ended among the simulated ones, one small picture per distance */
 #record>*+*{margin-top:var(--s5)}
 .ranks{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--s4) var(--s3);margin-top:var(--s3);font-size:var(--t1)}
@@ -200,6 +215,7 @@ progress::-webkit-progress-bar{background:#fff}progress::-webkit-progress-value{
 /* layout */
 @media(max-width:767px){
   #tools nav a{font-size:var(--t3)}#tools .back{font-size:var(--t2)}
+  #paper .link{grid-template-columns:auto}
   .bar{flex-wrap:wrap}#title,#status{order:1;flex:1 0 100%}#status{min-height:1.35em}
   .tb{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin-right:calc(-1*var(--s3))}.tb .seg{flex:none;flex-wrap:nowrap}      /* one row to push along, so the chart starts high on the screen */
 }
@@ -245,6 +261,6 @@ progress::-webkit-progress-bar{background:#fff}progress::-webkit-progress-value{
 @media print{
   html{font-size:var(--print,10px)}
   body{display:block;min-height:0}
-  body:has(#report:not(:empty))>:not(#report){display:none}
+  #paper,body:has(#report:not(:empty))>:not(#report){display:none}
   #report{display:block}
 }
