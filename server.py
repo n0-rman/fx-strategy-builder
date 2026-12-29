@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Local server for the portfolio and the FX tools: serves the pages, answers POST /api/forecast with Kronos, and hands
+"""Local server of the forecaster and the backtester: serves the page, answers POST /api/forecast with Kronos, and hands
 everything else under /api/ to terminal/api.py.
 
     .venv/bin/python server.py            then open http://localhost:8000
@@ -40,7 +40,7 @@ LOOKBACK = min(100, MAX_CONTEXT)       # bars of history the model reads; more p
 MIN_BARS, MAX_STEPS, MAX_BODY = 64, 480, 40_000_000
 LOW_Q, HIGH_Q = 10, 90
 HOSTS = {"localhost", "127.0.0.1"}
-PUBLIC = {"index.html", "forecast.html", "legal.html", "terminal.css", "js", "me.webp", "fonts", "vendor"}
+PUBLIC = {"forecast.html", "terminal.css", "js", "fonts", "vendor"}
 
 kronos = api = None                    # (model, tokenizer) and the rest of /api/, both made in main()
 LOCK = threading.Lock()                # one forecast at a time
@@ -110,6 +110,8 @@ class Handler(SimpleHTTPRequestHandler):
         return False
 
     def send_head(self):                                # GET and HEAD of files; the resolved path decides, so ../ cannot help
+        if self.path == "/":
+            self.path = "/forecast.html"
         path = Path(self.translate_path(self.path))
         top = path.relative_to(self.directory).parts[:1]
         try:

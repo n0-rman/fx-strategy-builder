@@ -6,7 +6,7 @@ export const OFFLINE = 'The server does not answer. Start it in the project fold
 export async function api(path, body, signal) {
   const options = body && {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)};
   let reply;
-  try { reply = await fetch('/api/' + path, {...options, signal}) } catch (e) {
+  try { reply = await fetch('api/' + path, {...options, signal}) } catch (e) {
     throw e.name === 'AbortError' ? e : Object.assign(new Error(OFFLINE), {offline: true});
   }
   const data = await reply.json().catch(() => ({}));

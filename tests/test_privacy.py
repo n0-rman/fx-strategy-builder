@@ -14,8 +14,6 @@ SECRETS = {
     "home folder path": r"(/Users/|/home/|\\Users\\)[A-Za-z]\w*",
     "email address": r"[\w.+-]+@[\w-]+\.[a-z]{2,}",
 }
-# The contact address belongs on these two pages: German law requires it in the imprint.
-CONTACT_PAGES = {"index.html", "legal.html"}
 PRIVATE_FILES = r"(^|/)(data|runs|cache|weights|\.venv)/|\.(csv|db|sqlite\d?|npz|safetensors|env|pem|key)$|(^|/)\.env"
 
 
@@ -29,8 +27,6 @@ def tracked():
 
 def findings(name, text):
     for kind, pattern in SECRETS.items():
-        if kind == "email address" and name in CONTACT_PAGES:
-            continue
         for match in re.finditer(pattern, text):
             yield f"{name}:{text.count(chr(10), 0, match.start()) + 1}: {kind}"
 

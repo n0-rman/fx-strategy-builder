@@ -8,9 +8,6 @@ weights/
 # Price data comes from the provider and is not redistributed
 data/
 
-# The site uses the smaller me.webp
-me.JPG
-
 # Third-party Kronos: only the model code and its licence are needed
 /Kronos/*
 !/Kronos/model/

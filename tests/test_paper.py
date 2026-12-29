@@ -424,4 +424,4 @@ def test_there_is_no_way_to_a_broker():
                 [node.module] if isinstance(node, ast.ImportFrom) else [])
             assert {name.split(".")[0] for name in names} <= HARMLESS, file.name
     page = "".join(file.read_text() for file in (ROOT / "forecast.html", *(ROOT / "js").glob("*.js")))
-    assert re.findall(r"fetch\([^,)]*|WebSocket|EventSource|sendBeacon|XMLHttpRequest", page) == ["fetch('/api/' + path"]
+    assert re.findall(r"fetch\([^,)]*|WebSocket|EventSource|sendBeacon|XMLHttpRequest", page) == ["fetch('api/' + path"]

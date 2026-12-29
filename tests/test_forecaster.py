@@ -124,7 +124,7 @@ def test_forecast_over_http(site):
     assert status == 400 and "Not enough candles" in out["error"]
 
 
-@pytest.mark.parametrize("page", ["/", "/forecast.html", "/legal.html", "/me.webp"])
+@pytest.mark.parametrize("page", ["/", "/forecast.html", "/terminal.css"])
 def test_pages_are_served(site, page):
     with urllib.request.urlopen(site + page) as r:
         assert r.status == 200 and r.headers["Cache-Control"] == "no-cache"

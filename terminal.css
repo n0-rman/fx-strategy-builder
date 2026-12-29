@@ -60,7 +60,6 @@ textarea{display:block;padding:var(--s2);line-height:1.6;resize:vertical}
 [data-tool=forecaster] [data-for=backtester],[data-tool=backtester] [data-for=forecaster]{display:none!important}
 
 /* page parts */
-.back{display:inline-flex;align-items:center;min-height:44px;color:var(--mut);text-decoration:none}.back:hover{color:var(--fg)}
 .bar{display:flex;gap:var(--s2) var(--s3);align-items:center;min-height:calc(max(2.75rem,44px) + 2*var(--s3));padding:var(--s3) 0}      /* as high with a button as without, so the panes below stay put */
 .bar .btn{flex:none}
 .bar h1{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}      /* one line, so the chart below stays at one height */
@@ -74,7 +73,6 @@ textarea{display:block;padding:var(--s2);line-height:1.6;resize:vertical}
 .notice{border-left:3px solid var(--fg);padding-left:var(--s3);overflow-wrap:anywhere}.bar+.notice{margin-bottom:var(--s3)}
 .disclaimer{margin-top:var(--s4)}
 .foot{margin-top:var(--s5);padding-top:var(--s2);padding-bottom:var(--s2);border-top:1px solid var(--line);color:var(--mut);font-size:var(--t1);text-align:center}
-.foot a{display:inline-flex;align-items:center;min-height:44px;margin-left:var(--s2)}
 
 /* terms */
 .terms{max-height:min(55vh,34rem);max-width:80ch;overflow:auto;border:1px solid var(--line);padding:var(--s2) var(--s4) var(--s3) var(--s5);font-size:var(--t2)}
@@ -213,7 +211,7 @@ progress::-webkit-progress-bar{background:#fff}progress::-webkit-progress-value{
 
 /* layout */
 @media(max-width:767px){
-  #tools nav a{font-size:var(--t3)}#tools .back{font-size:var(--t2)}
+  #tools nav a{font-size:var(--t3)}
   #paper .link{grid-template-columns:auto}
   .bar{flex-wrap:wrap}#title,#status{order:1;flex:1 0 100%}#title{font-size:var(--t3)}#status{min-height:1.35em}
   .tb{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin-right:calc(-1*var(--s3))}.tb .seg{flex:none;flex-wrap:nowrap}      /* one row to push along, so the chart starts high on the screen */
