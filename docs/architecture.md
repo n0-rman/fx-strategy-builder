@@ -96,10 +96,34 @@ less than a quarter would remain, the prices are locked as `seen` and prove noth
     KronosSettings(history=100, samples=20, seed=0, temperature=1.0, top_p=0.9);  settings.check(h), seconds(h)
     kronos.ret(h, where), prob_up(h, where), width(h, where)    one number per bar, NaN where `where` is false
     kronos.paths(i, h) -> (samples, h);  kronos.key(i, h);  kronos.hits, kronos.misses
+    honest(closes, last, h)                                     the same closes around the last price, widened
     fingerprint(model)
 
 `model` is `(model, tokenizer)` and `lock` the one the live forecaster holds. `cache` is anything with `get` and `put`.
 `on_progress(done, total)` counts the new forecasts of one call and may raise to stop. Bars before `kronos.first` are never asked about.
+
+**The range.** Kronos pulls every path to the average of the bars it read. Its middle is worse than the last price, and its range stops growing
+after about a day. So the live forecast and the test of Kronos show `honest` closes: the middle on the last price, and every path
+`sqrt(2.3 + 0.15 h)` times as far from it as Kronos put it, `h` bars ahead. The range is what lies between the 10th and the 90th percentile,
+counted so that an honest one holds 8 of 10 prices however few the paths are (`method="weibull"`). The two numbers were chosen on 2,041
+forecasts of EURUSD half-hour bars from January 2022 to June 2024, prices that Kronos may know from its training, and checked once on later
+ones, July 2024 to June 2026, at all hours of the day:
+
+| bars ahead | forecasts | prices in the range of Kronos | prices in the widened range | times as wide |
+|---|---|---|---|---|
+| 1 | 1,607 | 64% | 80% | 1.6 |
+| 6 | 1,607 | 60% | 80% | 1.8 |
+| 12 | 1,607 | 54% | 80% | 2.0 |
+| 24 | 626 | 48% | 80% | 2.4 |
+| 48 | 626 | 40% | 80% | 3.1 |
+| 96 | 126 | 23% | 79% | 4.1 |
+| 144 | 126 | 25% | 78% | 4.9 |
+| 240 | 126 | 17% | 75% | 6.2 |
+
+As a whole the range is as good as one made of the usual moves of the ten days before, not better. Up to six hours ahead it is too narrow for
+forecasts made from 8 to 12 UTC (about 70%) and too wide for those from 20 to 24 UTC (about 90%). Other pairs, other bars and other models
+were not measured; the test of Kronos on the page does it for a price file. Signals, the features of a run and the forecast behind a trade are
+Kronos's own numbers: a rule compares them with limits of its own, so wider ones would only move the limits.
 
 ### Strategies (`strategy.py`)
 
@@ -213,17 +237,17 @@ What `GET /api/runs/ID` returns for a backtest. Times are seconds on the chart's
 
 ### Test of Kronos
 
-Kind `accuracy`. Up to 1,000 forecasts on one price file, none overlapping the next. It belongs to the price file, the model and the settings
-in its spec, is not in the list of runs and does not count as an attempt.
+Kind `accuracy`. Up to 1,000 forecasts on one price file, none overlapping the next, starting at all hours of the day. It belongs to the price
+file, the model and the settings in its spec, is not in the list of runs and does not count as an attempt.
 
     {
-     "id", "created", "kind": "accuracy", "spec": {"dataset", "step", "kronos", "horizons", "model", ...}, "data": {...},
+     "id", "created", "kind": "accuracy", "spec": {"dataset", "step", "kronos", "horizons", "wider", "model", ...}, "data": {...},
      "forecasts", "first", "last", "samples",
-     "should",                                   share of prices an honest range holds; below 0.8 because it is made of few paths
+     "should",                                   0.8, the share of prices an honest range holds
      "luck": {"direction", "correlation", "inside"},      how far luck alone goes from 0.5, 0 and `should` in 95 of 100 tests
      "horizons": [{"h", "direction", "correlation",
-                   "error", "whole",             of the middle and of the whole range (CRPS), against no change and the usual moves before
-                   "inside", "ranks": [samples + 1 counts],
+                   "error", "whole",             of its middle and of the whole range (CRPS), against no change and the usual moves before
+                   "inside", "ranks": [samples + 1 counts],      these two and "whole" of the `honest` range, the others as Kronos said it
                    "chances": [{"from", "to", "forecasts", "rose"}]}],
      "verdict": {"word": "Better than chance" | "No better than chance", "text", "reasons": [{"ok", "text"}]}
     }
@@ -276,7 +300,7 @@ computer the server answers with a plain 403.
 
 | route | body or reply |
 |---|---|
-| POST /api/forecast | unchanged |
+| POST /api/forecast | `{interval_minutes, steps, candles}` -> `{times, low, mid, high, paths, samples, own}`: the `honest` range; `own` is `[low, mid, high]` at the end as Kronos itself put them |
 | GET /api/setup | `{strategies: [{file, name, text, error?, params, defaults, uses_kronos}], instruments: {name: costs}, datasets: [...], job}` |
 | POST /api/datasets | `{name, symbol, clock?, spread_unit?, written?, columns}` -> dataset without its bars; before that it carries on the paper sessions of this pair and timeframe |
 | GET /api/datasets/ID/bars?step=S | `{time, open, high, low, close, volume}` |

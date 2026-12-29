@@ -126,6 +126,10 @@ are fixed now. After a look at the test nothing is tuned any more, because a tes
 **The first small step** is step 1: 50 minutes that show whether anything is learned at all. What I would do instead is put the stretched
 range into the terminal. It needs no training and makes the forecasts honest now.
 
+**Done since (27 December 2026):** the terminal shows the stretched range, with two numbers for all distances instead of one for each, see
+`architecture.md`. Its test of Kronos now judges that range, counts so that an honest one holds 80% of the prices instead of 72%, and
+starts at all hours of the day. The marks above are for the range as the model gives it, counted the old way.
+
 ## Sources
 
 All read on 27 December 2026; "measured" means on your Mac that day.

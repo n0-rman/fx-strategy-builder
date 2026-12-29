@@ -56,7 +56,8 @@ const verdict = content => { $('#verdict').innerHTML = html`<div class="stack">$
 
 /* ---------- Forecaster ---------- */
 /* POST /api/forecast  {interval_minutes, steps, candles: [{time (unix s), open, high, low, close, volume}, ...]}
-   returns             {times: [unix s], low: [], mid: [], high: [], paths: [[]]}   (10th, 50th and 90th percentile of the simulated closes) */
+   returns             {times: [unix s], low: [], mid: [], high: [], paths: [[]], own: [low, mid, high]}   (10th, 50th and 90th percentile of the
+                       simulated closes, widened and around the last price; `own` is what Kronos itself said about the end) */
 async function forecast() {
   const {c, step, title} = shows.forecaster, mine = ++asked, made = stamp('forecaster'), need = Math.ceil(MAX_CONTEXT * Math.max(FSTEP, step) / Math.max(1, step));
   horizon();

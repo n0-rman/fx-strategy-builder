@@ -420,9 +420,9 @@ def test_kronos_is_tested_on_a_price_file(api):
     assert get(api, f"datasets/{data}/accuracy") == {"run": None}
     run = get(api, f"runs/{finished(api, post(api, 'jobs', kind='accuracy', dataset=data)['id'])['run']}")
     assert run["kind"] == "accuracy" and run["data"] == post(api, "datasets", **FILE)
-    assert {k: run["spec"][k] for k in ("dataset", "step", "kronos", "horizons", "model")} == {
+    assert {k: run["spec"][k] for k in ("dataset", "step", "kronos", "horizons", "wider", "model")} == {
         "dataset": data, "step": HOUR, "kronos": asdict(KronosSettings()), "horizons": [1, 3, 6, 12, 24, 48],
-        "model": signals.fingerprint(FAKE)}
+        "wider": list(signals.WIDER), "model": signals.fingerprint(FAKE)}
     assert [s["h"] for s in run["horizons"]] == run["spec"]["horizons"] and asked == [(20, 48)] * run["forecasts"]
     first, last = validate.judged(api.store.dataset(data).bars, api.store)
     times = FILE["columns"]["time"]                                        # this file is in UTC
@@ -450,6 +450,8 @@ def test_a_test_of_another_model_or_file_does_not_count(api, monkeypatch):
     assert asked(data) is None
     monkeypatch.undo()
     assert asked(data) == run
+    monkeypatch.setattr("terminal.api.WIDER", (1, 0))                      # it tested another range than the page shows
+    assert asked(data) is None
 
 
 def test_kronos_is_not_tested_on_the_locked_prices(api):

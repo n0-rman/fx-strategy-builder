@@ -4,8 +4,8 @@ everything else under /api/ to terminal/api.py.
 
     .venv/bin/python server.py            then open http://localhost:8000
 
-The forecast range comes from simulating many possible futures (see fast_kronos.py):
-low = 10th percentile, mid = median, high = 90th percentile of the simulated closing prices.
+The forecast range comes from simulating many possible futures (see fast_kronos.py), which are then put around the last price
+and spread until 8 of 10 real prices are between `low`, their 10th percentile, and `high`, their 90th (see `honest`).
 
 Optional settings (environment variables):
     FX_MODEL=NeoQuasar/Kronos-base               model id or weights folder (default: weights/, else download)
@@ -27,6 +27,7 @@ import pandas as pd
 from fast_kronos import load_kronos, predict_paths
 from terminal.api import Api
 from terminal.data import future_times
+from terminal.signals import honest
 
 ROOT = Path(__file__).resolve().parent
 MODEL_ID = os.environ.get("FX_MODEL", "NeoQuasar/Kronos-base")
@@ -88,10 +89,12 @@ def forecast(body):
     y_ts = pd.Series(pd.to_datetime(future, unit="s"))
     with LOCK:
         paths = predict_paths(*kronos, hist, x_ts, y_ts, samples=SAMPLES, max_context=MAX_CONTEXT)
-    close = paths[:, :, 3]                 # (samples, steps); columns are open, high, low, close, volume, amount
-    low, mid, high = np.percentile(close, [LOW_Q, 50, HIGH_Q], axis=0)
-    r = lambda a: np.round(a, 6).tolist()
-    return {"times": future, "low": r(low), "mid": r(mid), "high": r(high), "samples": SAMPLES, "paths": r(close)}
+    said = paths[:, :, 3]                  # (samples, steps); columns are open, high, low, close, volume, amount
+    close = honest(said, hist["close"].iloc[-1], np.arange(1, steps + 1))
+    edges = lambda closes: np.round(np.percentile(closes, [LOW_Q, 50, HIGH_Q], axis=0, method="weibull"), 6).tolist()
+    low, mid, high = edges(close)
+    return {"times": future, "low": low, "mid": mid, "high": high, "own": edges(said[:, -1]), "samples": SAMPLES,
+            "paths": np.round(close, 6).tolist()}
 
 
 class Handler(SimpleHTTPRequestHandler):

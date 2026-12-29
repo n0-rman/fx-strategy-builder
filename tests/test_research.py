@@ -9,7 +9,7 @@ from terminal import data, research, validate
 from terminal.data import Bars
 from terminal.expression import atr, rsi
 from terminal.research import accuracy, breakdowns, compare, features
-from terminal.signals import KronosSettings
+from terminal.signals import WIDER, KronosSettings
 
 HALF, DAY = 1800, 86400
 CLEAN = 1_719_792_000                                   # 1 July 2024 UTC
@@ -169,7 +169,7 @@ def test_luck_rarely_makes_a_feature():
 
 class Known:
     """In the place of Kronos: simulates 20 closes from the size of the last moves. `view` is the share of the real move that it
-    knows, `width` how wide its range is compared with the right one."""
+    knows, `width` how wide its range is compared with the right one, once it is widened like that of Kronos."""
 
     def __init__(self, bars, view=0.0, width=1.0, seed=0):
         self.bars, self.view, self.width, self.asked = bars, view, width, []
@@ -180,7 +180,9 @@ class Known:
         past, last = np.diff(np.log(self.bars.close[i - 200:i + 1])), self.bars.close[i]
         real = np.log(self.bars.close[i + 1:i + h + 1] / last)
         steps = self.rng.normal(0, past.std() * self.width * (1 - self.view ** 2) ** 0.5, (20, h))
-        return last * np.exp(self.view * real + steps.cumsum(axis=1))
+        closes = last * np.exp(self.view * real + steps.cumsum(axis=1))
+        middle = np.median(closes, axis=0)
+        return middle + (closes - middle) / np.sqrt(WIDER[0] + WIDER[1] * np.arange(1, h + 1))
 
 
 LONG = walk(30_000, seed=7)
@@ -188,31 +190,45 @@ LONG = walk(30_000, seed=7)
 
 def test_a_forecast_with_the_right_width_and_no_view():
     found = accuracy(LONG, Known(LONG), HORIZONS, 0, len(LONG))
-    assert found["forecasts"] == 614 and found["should"] == pytest.approx(0.7238, abs=1e-4)  # (30,000 - 480 - 48) / 48
+    assert found["forecasts"] == 602 and found["should"] == 0.8                              # (30,000 - 480 - 48) / 49
     assert found["verdict"]["word"] == "No better than chance"
-    assert [r["ok"] for r in found["verdict"]["reasons"]] == [False, False, True, False]
+    assert [r["ok"] for r in found["verdict"]["reasons"]][:3] == [False, False, True]
     for score in found["horizons"]:
         assert abs(score["direction"] - 0.5) < 0.07 and abs(score["correlation"]) < 0.13
-        assert abs(score["inside"] - found["should"]) < 0.06 and 0.97 < score["whole"] < 1.06 and score["error"] > 1
+        assert abs(score["inside"] - found["should"]) < 0.06 and score["error"] > 1
+        assert 0.95 < score["whole"] < 1.01                                                 # the usual moves must guess the width
         ranks = np.array(score["ranks"])
-        assert len(ranks) == 21 and ranks.sum() == 614 and ranks.max() < 60                  # flat: 29 in each, give or take 16
+        assert len(ranks) == 21 and ranks.sum() == 602 and ranks.max() < 60                  # flat: 29 in each, give or take 16
 
 
 def test_a_forecast_that_knows_something():
     found = accuracy(LONG, Known(LONG, view=0.7), HORIZONS, 0, len(LONG))
-    assert found["verdict"]["word"] == "Better than chance" and found["verdict"]["reasons"][0]["ok"]
-    assert all(s["direction"] > 0.6 and s["correlation"] > 0.5 and s["error"] < 1 and s["whole"] < 1 for s in found["horizons"])
+    assert found["verdict"]["word"] == "Better than chance" and [r["ok"] for r in found["verdict"]["reasons"][:2]] == [True, True]
+    assert all(s["direction"] > 0.6 and s["correlation"] > 0.5 and s["error"] < 1 for s in found["horizons"])
     sure = found["horizons"][-1]["chances"]
-    assert sure[0]["rose"] < 0.2 < 0.8 < sure[-1]["rose"] and sum(c["forecasts"] for c in sure) == 614
+    assert sure[0]["rose"] < 0.2 < 0.8 < sure[-1]["rose"] and sum(c["forecasts"] for c in sure) == 602
+
+
+def test_the_range_is_judged_as_it_is_shown_and_the_rest_as_kronos_said_it():
+    """The page puts every range around the last price. So where Kronos puts the middle must not count for the range, and how wide
+    its own range is must not count for the direction."""
+    starts = np.arange(1_000, 9_000, 24)
+    ends = np.array([Known(LONG).paths(i, 24)[:, -1] for i in starts])
+    middle, up = np.median(ends, axis=1, keepdims=True), 0.002 * LONG.close[starts][:, None]
+    was, higher, wider = (research._score(LONG.close, starts, x, 24) for x in (ends, ends + up, middle + 1.5 * (ends - middle)))
+    for name in ("direction", "error"):
+        assert was[name] == pytest.approx(wider[name]) and was[name] != pytest.approx(higher[name], abs=.01)
+    for name in ("inside", "whole", "ranks"):
+        assert was[name] == pytest.approx(higher[name]) and was[name] != pytest.approx(wider[name], abs=.01)
 
 
 @pytest.mark.parametrize("width, word", [(0.4, "too narrow"), (2.5, "too wide")])
 def test_a_range_of_the_wrong_width(width, word):
     found = accuracy(LONG, Known(LONG, width=width), HORIZONS, 0, len(LONG))
     reason = found["verdict"]["reasons"][2]
-    assert not reason["ok"] and word in reason["text"] and "72%" in reason["text"]
+    assert not reason["ok"] and word in reason["text"] and "80%" in reason["text"]
     assert found["horizons"][0]["whole"] > 1.05
-    ends = np.array(found["horizons"][0]["ranks"])[[0, -1]].sum() / 614
+    ends = np.array(found["horizons"][0]["ranks"])[[0, -1]].sum() / 602
     assert ends > 0.4 if width < 1 else ends < 0.02                                          # beside the paths, or never
 
 
@@ -226,8 +242,9 @@ def test_forecasts_do_not_overlap_and_stay_between_the_limits():
     kronos, seen = Known(LONG), []
     accuracy(LONG, kronos, (1, 24), 5_001, 9_000, lambda *now: seen.append(now))
     asked = [i for i, _ in kronos.asked]
-    assert asked[0] == 5_001 and set(np.diff(asked)) == {24} and {h for _, h in kronos.asked} == {24}
-    assert 8_999 - 24 <= asked[-1] + 24 <= 8_999                                             # as far as there are real prices
+    assert asked[0] == 5_001 and set(np.diff(asked)) == {25} and {h for _, h in kronos.asked} == {24}
+    assert len({i % 48 for i in asked}) == 48                                                 # at every half hour of the day
+    assert 8_999 - 25 <= asked[-1] + 24 <= 8_999                                             # as far as there are real prices
     assert seen == [("Asking Kronos", k, len(asked)) for k in range(len(asked))]
     accuracy(LONG, early := Known(LONG), (1, 24), 0, 2_000)
     assert early.asked[0][0] == research.PAST                                                # from there on it knows usual moves
@@ -259,8 +276,8 @@ def test_long_files_are_sampled_evenly(monkeypatch):
 
 def test_too_few_forecasts_are_refused():
     with pytest.raises(ValueError, match="only 29 forecasts"):
-        accuracy(LONG, Known(LONG), HORIZONS, 0, research.PAST + 29 * 48 + 1)
-    assert accuracy(LONG, Known(LONG), HORIZONS, 0, research.PAST + 30 * 48 + 1)["forecasts"] == 30
+        accuracy(LONG, Known(LONG), HORIZONS, 0, research.PAST + 30 * 49 - 1)
+    assert accuracy(LONG, Known(LONG), HORIZONS, 0, research.PAST + 30 * 49)["forecasts"] == 30
 
 
 def test_the_distance_by_its_definition():

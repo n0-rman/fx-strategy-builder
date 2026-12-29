@@ -12,11 +12,13 @@ import pandas as pd
 from terminal import data
 from terminal.expression import atr, change, rsi, sma
 from terminal.metrics import MARGIN, MIN_TRADES, NORMAL
+from terminal.signals import honest
 
 SLICES = {"Volatility": data.VOLATILITY, "Trend": data.TREND, "Session": data.SESSIONS, "Weekday": data.WEEKDAYS}
 SHUFFLES, UNSURE = 2000, 0.05                           # UNSURE: accepted chance of a false find, for all questions of a kind
 PAST, FORECASTS = 480, 1000                             # bars that show which moves are usual; forecasts that settle a question
 CHANCES = 0, 0.2, 0.4, 0.6, 0.8, 1
+SHOULD = 0.8                                            # share of the prices that an honest range holds
 SHARED = 30                                             # days two runs must have in common to be compared
 
 
@@ -108,10 +110,11 @@ def _correlation(a, b):
 # ---------- Kronos ----------
 
 def accuracy(bars, kronos, horizons, first, last, progress=lambda *_: None):
-    """How good Kronos was on the bars from `first` up to `last`. Each forecast starts where the one before it ended: forecasts
-    that overlap are right or wrong together, which makes luck look like skill."""
+    """How good Kronos was on the bars from `first` up to `last`: the direction as it says it, the range as the page shows it, see
+    `honest`. Each forecast starts one bar after the end of the one before it: forecasts that overlap are right or wrong together,
+    which makes luck look like skill. And the extra bar brings every hour of the day in its turn, not always the same few."""
     far = max(horizons)
-    starts = np.arange(max(first, kronos.settings.history - 1, PAST), last - far, far)
+    starts = np.arange(max(first, kronos.settings.history - 1, PAST), last - far, far + 1)
     if len(starts) < MIN_TRADES:
         raise ValueError(f"These prices have room for only {len(starts)} forecasts that do not overlap. It takes {MIN_TRADES} to "
                          "judge Kronos. Load a longer history.")
@@ -123,11 +126,10 @@ def accuracy(bars, kronos, horizons, first, last, progress=lambda *_: None):
         paths.append(kronos.paths(i, far))
     paths = np.array(paths, float)
     scores = [_score(bars.close, starts, paths[:, :, h - 1], h) for h in horizons]
-    should = 0.8 * (samples - 1) / (samples + 1)        # what a perfect forecast holds between two percentiles of so few paths
     luck = {"direction": MARGIN * 0.5 / sqrt(n), "correlation": MARGIN / sqrt(n - 1),
-            "inside": MARGIN * sqrt(should * (1 - should) / n)}
+            "inside": MARGIN * sqrt(SHOULD * (1 - SHOULD) / n)}
     return {"forecasts": n, "first": int(bars.time[starts[0]]), "last": int(bars.time[starts[-1] + far]), "samples": samples,
-            "should": should, "luck": luck, "horizons": scores, "verdict": _judge(scores, n, should, luck)}
+            "should": SHOULD, "luck": luck, "horizons": scores, "verdict": _judge(scores, n, luck)}
 
 
 def _score(close, starts, ends, h):
@@ -137,7 +139,8 @@ def _score(close, starts, ends, h):
     before = close[past] / close[past - h] - 1                                # the moves of h bars that were over by then
     unit = np.sqrt((before ** 2).mean(axis=1))
     said, real = (ends / last[:, None] - 1) / unit[:, None], (close[starts + h] / last - 1) / unit
-    middle, (low, high), moved = np.median(said, axis=1), np.percentile(said, [10, 90], axis=1), real != 0
+    middle, moved, shown = np.median(said, axis=1), real != 0, honest(said.T, 0, h).T
+    low, high = np.percentile(shown, [10, 90], axis=1, method="weibull")
     without_view = np.hstack([before, -before]) / unit[:, None]
     bucket = np.minimum(np.searchsorted(CHANCES, (said > 0).mean(axis=1), side="right"), len(CHANCES) - 1) - 1
     chances = [{"from": a, "to": b, "forecasts": int((bucket == k).sum()),
@@ -146,8 +149,8 @@ def _score(close, starts, ends, h):
     return {"h": h, "direction": float((np.sign(middle) == np.sign(real))[moved].mean()),
             "correlation": _correlation(middle, _ranks(real)), "error": float(np.abs(middle - real).mean() / np.abs(real).mean()),
             "inside": float(((real >= low) & (real <= high)).mean()),
-            "whole": float(_distance(said, real).mean() / _distance(without_view, real).mean()),
-            "ranks": np.bincount((said < real[:, None]).sum(axis=1), minlength=ends.shape[1] + 1).tolist(), "chances": chances}
+            "whole": float(_distance(shown, real).mean() / _distance(without_view, real).mean()),
+            "ranks": np.bincount((shown < real[:, None]).sum(axis=1), minlength=ends.shape[1] + 1).tolist(), "chances": chances}
 
 
 def _distance(simulated, real):
@@ -158,7 +161,7 @@ def _distance(simulated, real):
     return np.abs(simulated - real[:, None]).mean(axis=1) - apart
 
 
-def _judge(scores, n, should, luck):
+def _judge(scores, n, luck):
     """The word, one sentence, and every reason with whether it speaks for Kronos."""
     direction, together, error, inside, whole = (np.array([s[name] for s in scores]) for name in (
         "direction", "correlation", "error", "inside", "whole"))
@@ -169,11 +172,11 @@ def _judge(scores, n, should, luck):
     say(knows, f"The direction was right {low if low == high else f'{low} to {high}'} of the time. Luck alone gives "
         f"{0.5 - luck['direction']:.0%} to {0.5 + luck['direction']:.0%}." + (
             " Where it expected more, more came, and that is rarely luck." if knows else ""))
-    say(error.max() < 1, f"The middle of its range missed by {_against(error, 'more', 'less')} than expecting no change.")
+    say(error.max() < 1, f"The price it expected missed by {_against(error, 'more', 'less')} than expecting no change.")
     unsure = strict * luck["inside"]
-    width = "too narrow" if inside.min() < should - unsure else "too wide" if inside.max() > should + unsure else ""
+    width = "too narrow" if inside.min() < SHOULD - unsure else "too wide" if inside.max() > SHOULD + unsure else ""
     say(not width, f"The range held the price {inside[0]:.0%} of the time at the shortest distance and {inside[-1]:.0%} at the "
-        f"longest. It should hold it {should:.0%}" + (f", so it is {width}." if width else "."))
+        f"longest. It should hold it {SHOULD:.0%}" + (f", so it is {width}." if width else "."))
     say(whole.max() < 1, f"As a whole it was {_against(whole, 'further off', 'closer')} than a range made of the usual moves of "
         "the days before.")
     return {"word": "Better than chance" if knows else "No better than chance", "reasons": reasons,

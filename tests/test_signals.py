@@ -11,7 +11,7 @@ import torch
 import fast_kronos
 from terminal import signals
 from terminal.data import FIELDS, WEEK, Bars
-from terminal.signals import Kronos, KronosSettings, fingerprint
+from terminal.signals import Kronos, KronosSettings, fingerprint, honest
 
 HALF_HOUR, DAY = 1800, 86400
 MONDAY = 1_767_571_200                 # 2026-01-05 00:00 UTC
@@ -98,6 +98,14 @@ def test_signals_by_hand(monkeypatch):
     assert kronos.ret(2, where)[700] == pytest.approx(100.5 / 100 - 1)            # halfway between 100 and 101
     assert kronos.prob_up(2, where)[700] == 0.5                                   # 101 to 104 and 205; 100 itself is not above
     assert kronos.width(2, where)[700] == pytest.approx((114.1 - 96.9) / 100)     # 104 + 0.1 * 101 and 96 + 0.9
+
+
+def test_the_range_a_person_sees(monkeypatch):
+    """Three futures at 90, 95 and 101 after a last close of 100. The middle goes to 100, the others were 5 below it and 6 above
+    it. The further ahead, the further away they go: 2, 3 and 7 times as far."""
+    monkeypatch.setattr(signals, "WIDER", (3, 1))
+    shown = honest(np.repeat([[90.0], [95.0], [101.0]], 3, axis=1), 100, np.array([1, 6, 46]))
+    assert shown == pytest.approx(np.array([[90, 85, 65], [100, 100, 100], [112, 118, 142]]))
 
 
 def test_only_the_bars_asked_for_are_forecast(calls):

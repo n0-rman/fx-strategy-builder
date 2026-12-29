@@ -8,18 +8,20 @@ export const title = run => `${run.data.symbol} ${lbl(run.spec.step / 60)}, ${ru
 
 /* ---------- the live forecast ---------- */
 /* What is said about every other price file was measured on 27 December 2026, on half-hour bars and with 100 bars of history. */
-const EURUSD = ['The direction was right 47% to 53% of the time. A coin does as well.',
-  'After one day the price was inside the range 31% of the time. It should be about 73%.'].map(text => ({ok: false, text}));
+const EURUSD = [{ok: false, text: 'The direction was right 48% to 53% of the time. A coin does as well.'},
+  {ok: true, text: 'The price was inside the range 80% of the time after one day and 75% after five. It should be 80%.'}];
+const OLD = 'The server still runs the old program, and its range is far too narrow. Stop the server and start it again.';
 const weekday = t => new Date(t * 1000).toUTCString().slice(0, 3) + when(t).slice(10);
 export function forecast(f, dec, record) {
-  const end = f.times.length - 1, a_day = 1440 / f.step, days = f.times.length / a_day, price = v => v.toFixed(dec);
+  const end = f.times.length - 1, a_day = 1440 / f.step, days = f.times.length / a_day, own = f.own, price = v => v.toFixed(dec);
   const steps = days > 1 ? Array.from({length: days}, (_, i) => (i + 1) * a_day) : [1, 2, 3, 4].map(q => q * a_day / 4);
   return html`<h2 class="word">${price(f.low[end])} to ${price(f.high[end])}</h2>
-    <p>8 of 10 simulated prices are in this range after ${span(days * 1440)}. The middle is ${price(f.mid[end])}, ${change(f.mid[end] / f.from.value - 1, 2)} from the last price.</p>
+    ${!own ? html`<p>${OLD}</p>` : html`<p>In 8 of 10 cases the price should be in this range after ${span(days * 1440)}. The middle is ${price(f.mid[end])}, the price at the end of the last full half hour.</p>
+    <p class="mut small">Kronos itself said ${price(own[0])} to ${price(own[2])}, middle ${price(own[1])}. On EURUSD its ranges were far too narrow and its direction was no better than a coin. So this range is ${num((f.high[end] - f.low[end]) / (own[2] - own[0]), 1)} times as wide and lies around the last price.</p>
     <div><h3>How far to trust it</h3><p class="mut small">${record ? `Measured on these prices with ${whole(record.forecasts)} forecasts in the past.`
-      : 'Measured on EURUSD with 618 forecasts, from July 2024, when the training of the model had ended, to December 2026.'}</p></div>
-    ${reasons(record ? record.verdict.reasons : EURUSD)}
-    ${table('On the way there, on the clock of your file', ['', 'Low', 'Middle', 'High'], steps.map(n => [weekday(f.times[n - 1] + f.step * 60), price(f.low[n - 1]), price(f.mid[n - 1]), price(f.high[n - 1])]), {cls: 'slim'})}`;
+      : 'Measured on EURUSD with 1,607 forecasts, 126 of them over five days, from July 2024, when the training of the model had ended, to June 2026.'}</p></div>
+    ${reasons(record ? record.verdict.reasons : EURUSD)}`}
+    ${table('On the way there, on the clock of your file', ['', 'Low', 'High'], steps.map(n => [weekday(f.times[n - 1] + f.step * 60), price(f.low[n - 1]), price(f.high[n - 1])]), {cls: 'slim'})}`;
 }
 
 /* How good Kronos is on one price file: the offer to test it, or the answer, its figures and a picture of where the prices ended. */
@@ -32,14 +34,14 @@ export function record(r, trouble) {
   const guess = Object.assign(['Honest guess', `50% ± ${share(luck.direction, 0)}`, `${share(r.should, 0)} ± ${share(luck.inside, 0)}`, '1.00', '1.00', `0 ± ${num(luck.correlation)}`], {cls: 'ref'});
   return html`<div class="stack">${question}<p><b>${r.verdict.word}.</b> ${r.verdict.text} From ${period(r.first, r.last)}.</p></div>
     <div class="sets"><div>${table(html`<b>By distance</b>The last row is an honest guess: no change, within a range as wide as the usual moves.`,
-      ['', 'Direction right', 'Price in the range', 'Error of the middle', 'Error of the range', 'Correlation'],
+      ['', 'Direction right', 'Price in the range', 'Error of its middle', 'Error of the range', 'Correlation'],
       [...all.map((s, i) => [after[i], share(s.direction, 0), share(s.inside, 0), num(s.error), num(s.whole), signed(s.correlation)]), guess],
-      {cls: 'heads', note: `A range between so few paths holds ${share(r.should, 0)} of the prices when it is honest, not 80%. Errors are compared with those of the guess: above 1.00 is worse. Correlation: did more come where it expected more? 1 is always, 0 is luck.`})}</div>
+      {cls: 'heads', note: 'The range is the one of the forecast above, widened and around the last price. The direction, the middle and the correlation are what Kronos itself said. Errors are compared with those of the guess: above 1.00 is worse. Correlation: did more come where it expected more? 1 is always, 0 is luck.'})}</div>
     <div>${table(html`<b>By the chance it gave a rise</b>How often the price then rose, and below it the number of forecasts.`, ['It said', ...after],
       all[0].chances.map((c, k) => [`${num(c.from * 100, 0)} to ${share(c.to, 0)}`, ...all.map(({chances: {[k]: x}}) => html`<span class="${x.forecasts < 30 && 'mut'}">${share(x.rose, 0)}</span><small>${whole(x.forecasts)}</small>`)]),
       {cls: 'heads', note: 'If it knew something, the numbers would grow from top to bottom. Grey: fewer than 30 forecasts, too few to say anything.'})}</div></div>
     <div><h3>Where the price ended among the ${samples} simulated ones</h3>
-      <p class="mut small">The first bar counts prices below all of them, the last bar prices above all. With honest ranges every bar would reach the dashed line and ${share(2 / (samples + 1), 0)} would end outside. High ends mean that Kronos was too sure.</p>
+      <p class="mut small">The first bar counts prices below all of them, the last bar prices above all. With honest ranges every bar would reach the dashed line and ${share(2 / (samples + 1), 0)} would end outside. High ends mean that the range is too narrow, low ends that it is too wide.</p>
       <div class="ranks">${all.map((s, i) => html`<figure><svg viewBox="0 0 ${samples + 1} 1" preserveAspectRatio="none" aria-hidden="true"><path d="${s.ranks.map((k, x) => `M${x + .1} 1V${+(1 - k / top).toFixed(4)}h.8V1`).join('')}"/><path class="even" d="M0 ${+(1 - even / top).toFixed(4)}H${samples + 1}"/></svg>
         <figcaption>${after[i]}<small>${share(outside(s), 0)} outside</small></figcaption></figure>`)}</div></div>`;
 }
@@ -148,7 +150,7 @@ export function trade(run, t) {
   return html`<div class="row"><h3>Trade ${t.n}</h3><p>${t.side > 0 ? 'Long' : 'Short'}, ${EXITS[t.reason] || t.reason}, ${inR(t.r)}</p>
       <span class="seg end"><button data-go="-1">Previous</button><button data-go="1">Next</button><button data-go="0">Close</button></span></div>
     <dl class="cells">${cell('Signal', when(t.signal))}${cell('Entry', price(t.entry))}${cell('Stop', price(t.stop))}${t.target != null && cell('Target', price(t.target))}${cell('Exit', price(t.exit))}</dl>
-    <p class="small">${f ? html`At the signal Kronos expected ${price(f.low[end])} to ${price(f.high[end])} after ${span(f.times.length * f.step)}, middle ${price(f.mid[end])}.${t.then != null && ` It was ${price(t.then)}, ${where} the range.`}`
+    <p class="small">${f ? html`At the signal Kronos expected ${price(f.low[end])} to ${price(f.high[end])} after ${span(f.times.length * f.step)}, middle ${price(f.mid[end])}.${t.then != null && ` It was ${price(t.then)}, ${where} the range.`} This is its own range, as the rule saw it. It is too narrow, so the Forecaster widens it.`
       : t.forecast ? 'Looking up the forecast of that moment ...' : t.lost ? 'The forecast of that moment is not stored any more.' : 'The rule did not ask Kronos.'}</p>`;
 }
 

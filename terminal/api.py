@@ -15,7 +15,7 @@ from terminal import paper, research, validate
 from terminal.data import future_times, load, resample
 from terminal.engine import Costs, Sizing
 from terminal.metrics import MIN_TRADES
-from terminal.signals import Kronos, KronosSettings, fingerprint
+from terminal.signals import WIDER, Kronos, KronosSettings, fingerprint
 from terminal.store import Store, about
 from terminal.strategy import COSTS, RISK, check_lookahead, load_folder, load_instruments, load_yaml
 
@@ -304,11 +304,11 @@ class Api:
         return partial(self.accuracy, {**asked, **self.versions(True)})
 
     def question(self, key, step):
-        """The bars and the spec of a test of Kronos, with the model and the settings of the live forecaster."""
+        """The bars and the spec of a test of Kronos, with the model, the settings and the range of the live forecaster."""
         dataset = self.dataset(key)
         bars = at_step(dataset.bars, step)
         return bars, {"dataset": dataset.id, "step": bars.step, "kronos": asdict(KronosSettings()),
-                      "horizons": list(HORIZONS), "model": fingerprint(self.model)}
+                      "horizons": list(HORIZONS), "wider": list(WIDER), "model": fingerprint(self.model)}
 
     def record(self, query, key):
         """The last test of Kronos on a price file. One of another model or with other settings does not count."""

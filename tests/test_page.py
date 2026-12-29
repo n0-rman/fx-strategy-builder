@@ -340,10 +340,26 @@ def test_pointing_at_a_candle_moves_nothing(page):
     assert where(page) == first
 
 
+def test_the_range_and_what_was_done_to_it(page, monkeypatch):
+    """The range lies around the last price. Below it stands what Kronos itself had said, and how much wider the range is now."""
+    said, number = lambda: page.js("$('#said').textContent"), r"(\d\.\d{5})"
+    low, high = map(float, re.findall(number, page.js("$('#said h2').textContent")))
+    middle, own_low, own_high, times = (float(re.search(words, said())[1]) for words in (
+        f"middle is {number}", f"itself said {number}", rf"itself said \S+ to {number}", r"range is (\S+) times"))
+    assert middle == page.js("+seen.bars.at(-1).close.toFixed(5)") and low < middle < high
+    assert times == pytest.approx((high - low) / (own_high - own_low), abs=.06)
+    before, forecast = where(page), server.forecast                     # and now a server started before the range was corrected
+    monkeypatch.setattr(server, "forecast", lambda body: {k: v for k, v in forecast(body).items() if k != "own"})
+    page.click("#horizon [data-days='2']")
+    page.until("$('#note').textContent.includes('2-day')")
+    assert "Stop the server and start it again" in said() and "8 of 10" not in said() and "EURUSD" not in said()
+    assert {**where(page), "y": 0} == {**before, "y": 0}
+
+
 def test_the_track_record_of_kronos(page, monkeypatch):
     """Offered below the chart, worked out in the background, and there again whenever these prices are."""
     first, said = where(page), lambda: page.js("$('#said').textContent")
-    assert "Measured on EURUSD with 618 forecasts" in said()
+    assert "Measured on EURUSD with 1,607 forecasts" in said()
     page.until("!$('#record').hidden && $('[data-test]')")
     with monkeypatch.context() as patch:
         patch.setattr(signals, "predict_paths", lambda *given, **more: (time.sleep(.05), random_walks(*given, **more))[1])
@@ -357,10 +373,10 @@ def test_the_track_record_of_kronos(page, monkeypatch):
         tab(page, "forecaster")
         page.click("#record [data-cancel]")
         page.until("/Cancelled/.test($('#record').textContent)")
-        assert page.js("$('#tools small').textContent") == "" and "618" in said()
+        assert page.js("$('#tools small').textContent") == "" and "1,607" in said()
     record = judge_kronos(page)                                          # 4,800 bars are not locked, 480 come before the first
-    assert record["forecasts"] == 89 and f"{record['verdict']['word']}. 89 forecasts" in page.js("$('#record').textContent")
-    assert "Measured on these prices with 89 forecasts" in said()
+    assert record["forecasts"] == 88 and f"{record['verdict']['word']}. 88 forecasts" in page.js("$('#record').textContent")
+    assert "Measured on these prices with 88 forecasts" in said()
     assert all(r["text"] in said() for r in record["verdict"]["reasons"])
     share = page.js("[...$$('#record .data')[0].rows].slice(1, -1).map(r => r.cells[2].textContent)")
     assert share == [f"{s['inside'] * 100:.0f}%" for s in record["horizons"]]

@@ -14,6 +14,7 @@ from terminal.data import WEEK, future_times
 CONTEXT = 512                           # bars Kronos-base can read at once, history and forecast together
 CALENDAR = 4 * WEEK                     # the hours a market trades are read from this much recent history
 COLUMNS = ["open", "high", "low", "close", "volume"]
+WIDER = 2.3, 0.15                       # see `honest`
 
 
 @dataclass(frozen=True)
@@ -61,6 +62,14 @@ def fingerprint(model):
         for name, values in part.state_dict().items():
             digest.update(f"{name} {values.dtype} {tuple(values.shape)}".encode() + values.cpu().numpy().tobytes())
     return f"{digest.hexdigest()[:16]} {next(model[0].parameters()).device.type} torch {torch.__version__}"
+
+
+def honest(closes, last, h):
+    """Simulated closes (paths, ...) `h` bars ahead, made into a range that holds the price as often as it says. Kronos does not
+    know up from down, so the middle is put on the last price. And it pulls every path to the average of the bars it read: after
+    a day its range stops growing, while real prices go on spreading with the root of the time. The range is widened by what it
+    falls behind. Measured on half-hour bars of EURUSD from before July 2024, up to 240 bars ahead, with the settings above."""
+    return last + np.sqrt(WIDER[0] + WIDER[1] * h) * (closes - np.median(closes, axis=0))
 
 
 class Kronos:

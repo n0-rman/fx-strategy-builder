@@ -65,7 +65,7 @@
 
   <section class="pane stack" id="ahead" data-for="forecaster" aria-labelledby="h-ahead"><h2 id="h-ahead">2 Forecast</h2>
     <div class="field"><label for="days">How far ahead</label><select id="days"><option value="1">1 day</option><option value="2">2 days</option><option value="3">3 days</option><option value="5">5 days</option></select></div>
-    <p>The Kronos model reads the last 100 half-hour bars and simulates 20 ways the price could go on. The chart shows their middle and the range that holds 8 of 10.</p>
+    <p>The Kronos model reads the last 100 half-hour bars and simulates 20 ways the price could go on. Its own range is too narrow and it does not know up from down. So the chart puts the middle on the last price and widens the range until it holds 8 of 10 prices.</p>
     <p class="mut small">It needs bars of 30 minutes or finer.</p>
   </section>
 

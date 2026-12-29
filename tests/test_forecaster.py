@@ -41,14 +41,19 @@ def fake_model(monkeypatch):
 
 
 def test_forecast_shape_and_percentiles(fake_model):
-    out = server.forecast(dict(interval_minutes=30, steps=48, candles=candles(500)))
-    assert set(out) == {"times", "low", "mid", "high", "samples", "paths"}
+    """Kronos says 1.1 to 1.119 after one step and 0.0047 more after 48. The range lies around the last price and is wider."""
+    bars = candles(500)
+    out = server.forecast(dict(interval_minutes=30, steps=48, candles=bars))
+    assert set(out) == {"times", "low", "mid", "high", "own", "samples", "paths"}
     assert len(out["times"]) == len(out["low"]) == len(out["mid"]) == len(out["high"]) == 48
-    assert out["samples"] == len(out["paths"]) == server.SAMPLES
-    ranks = np.arange(server.SAMPLES) * 1e-3
-    assert out["low"][0] == pytest.approx(1.1 + np.percentile(ranks, 10), abs=1e-6)
-    assert out["mid"][0] == pytest.approx(1.1 + np.percentile(ranks, 50), abs=1e-6)
-    assert out["high"][0] == pytest.approx(1.1 + np.percentile(ranks, 90), abs=1e-6)
+    assert out["samples"] == len(out["paths"]) == server.SAMPLES == 20
+    last = bars[-1]["close"]
+    assert out["mid"] == pytest.approx([last] * 48, abs=1e-6)
+    for step, wider in ((0, 2.45 ** 0.5), (47, 9.5 ** 0.5)):             # 2.3 + 0.15 after one bar, 2.3 + 48 * 0.15 after a day
+        assert out["low"][step] == pytest.approx(last - 0.0084 * wider, abs=2e-6)
+        assert out["high"][step] == pytest.approx(last + 0.0084 * wider, abs=2e-6)
+        assert [path[step] for path in out["paths"]] == pytest.approx(last + (np.arange(20) - 9.5) * 1e-3 * wider, abs=2e-6)
+    assert out["own"] == pytest.approx([1.1047 + 0.0011, 1.1047 + 0.0095, 1.1047 + 0.0179], abs=1e-6)
 
 
 def test_model_only_sees_the_latest_history(fake_model):
