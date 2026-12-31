@@ -215,6 +215,10 @@ progress::-webkit-progress-bar{background:var(--bg)}progress::-webkit-progress-v
 .hair{position:absolute;top:0;bottom:0;width:1px;background:var(--ctl);pointer-events:none}
 .key{display:inline-block;width:2.4em;height:.6em;margin-right:.6em;vertical-align:baseline;overflow:visible}
 
+/* Data: the price file that is looked at, in the list of all of them */
+.data tr.on{background:var(--soft);font-weight:700}
+@media(min-width:768px){:is([data-view=data],[data-view=settings]) .cols{grid-template-columns:repeat(2,minmax(0,1fr))}}      /* two panes, so two columns */
+
 /* layout */
 @media(max-width:767px){
   #tools nav a{font-size:var(--t2)}

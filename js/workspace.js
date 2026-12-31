@@ -1,5 +1,7 @@
 /* WORKSPACE of both tools. The Forecaster asks for the live forecast and says what it says. The Backtester starts a run, follows it, and shows its
    results in tabs and its trades on the chart. There is one chart for both: paint() gives it the prices and the overlays of the tool in front. */
+import './data.js';
+import './settings.js';
 import {api, html, lbl, remember, remembered, scrollBoxes, span} from './common.js';
 import {bring, overlay, put} from './chart.js';
 import {adopt, known, prices, problem, ready, refuse, stamp, start} from './inputs.js';

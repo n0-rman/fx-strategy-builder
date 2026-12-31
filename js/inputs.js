@@ -92,7 +92,7 @@ function ask(e) {                                    /* the one thing the server
     <div class="answers">${e.choices.map(c => html`<button class="btn ghost" data-answer="${c}">${c}</button>`)}</div></div>${quality(e.quality)}`;
   $('#stored-as').dataset.field = e.field;
 }
-function quality(list, open) {
+export function quality(list, open) {
   if (!list?.length) return '';
   const word = {reject: 'Problem', warn: 'Warning', note: 'Note'}, warnings = list.filter(q => q.severity !== 'note').length;
   return html`<details class="small" ${open && 'open'}><summary>Data check: ${count(warnings, 'warning')}, ${count(list.length - warnings, 'note')}</summary>
@@ -103,6 +103,17 @@ function listStored() {
   $('#stored').innerHTML = html`<option value="">Choose</option>${setup.datasets.map(d => html`<option value="${d.id}">${d.symbol} ${lbl(d.step / 60)}, ${day(d.first)} to ${day(d.last)}</option>`)}`;
   $('#stored').value = data?.id || '';
 }
+export const current = () => data?.id;
+export function listed(list) {                       /* the price files the server has now; the one in use may have been removed */
+  setup.datasets = list;
+  if (data && !list.some(d => d.id === data.id)) {
+    data = draft.file = draft.columns = null;
+    $('#stored-as').innerHTML = '';
+    $('#fileinfo').hidden = true;
+    note('That price file was removed. Load another one.');
+  }
+  listStored();
+}
 /* What the server knows about a price file on the page, once it has checked it; undefined if it could not. */
 export const known = async file => { await sending; return setup.datasets.find(d => stored.get(d.id) === file); };
 export async function prices(id, step) {             /* a price file by its id; asked for once */
@@ -112,7 +123,7 @@ export async function prices(id, step) {             /* a price file by its id; 
   }
   return stored.get(id);
 }
-async function reuse(id) {                           /* a price file the server already has, without uploading it again */
+export async function reuse(id) {                    /* a price file the server already has, without uploading it again */
   const known = setup.datasets.find(d => d.id === id);
   if (!known) return note('That price file is not stored any more. Load it again.', true);
   stop.abort();
@@ -223,6 +234,17 @@ export async function adopt(run) {
   $('#steady').hidden = spec.sizing.kind !== 'volatility';
 }
 
+/* What the Settings keep in this browser. Storage may be switched off or hold anything. */
+export function kept() {
+  try { return Object(JSON.parse(localStorage.getItem('fx_settings'))); } catch { return {}; }
+}
+export function defaults({equity, max_leverage, kind}) {
+  for (const [name, text] of Object.entries({equity, max_leverage})) if (typeof text === 'string' && amount(text) > 0) { $('#' + name).value = text; clear(name); }
+  if (kind !== 'risk' && kind !== 'volatility') return;
+  $('#kind').value = kind;
+  $('#steady').hidden = kind !== 'volatility';
+}
+
 export async function start() {
   try { setup = await api('setup'); $('#offline').hidden = true; } catch (e) {
     $('#offline').hidden = false;
@@ -233,11 +255,12 @@ export async function start() {
     $('#about').textContent = '';                    /* nobody knows yet whether there are strategies */
     return;
   }
-  const kept = $('#strategy').value || setup.strategies.find(s => !s.error)?.file || '';
+  const before = $('#strategy').value || setup.strategies.find(s => !s.error)?.file || '';
   $('#strategy').innerHTML = html`${setup.strategies.map(s => html`<option value="${s.file}">${s.name || s.file}${s.error ? ' (has an error)' : s.file.endsWith('.py') ? ' (Python)' : ''}</option>`)}`;
-  $('#strategy').value = kept;
+  $('#strategy').value = before;
   $('#symbol').innerHTML = html`<option value="">Choose</option>${Object.keys(setup.instruments).map(s => html`<option>${s}</option>`)}`;
   fill(Object.values(setup.instruments)[0] || {});
+  defaults(kept());
   listStored();
   choose();
   if (draft.file) store();
