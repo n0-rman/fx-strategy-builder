@@ -1,8 +1,9 @@
 /* WORKSPACE of both tools. The Forecaster asks for the live forecast and says what it says. The Backtester starts a run, follows it, and shows its
    results in tabs and its trades on the chart. There is one chart for both: paint() gives it the prices and the overlays of the tool in front. */
-import {OFFLINE, about, api, html, lbl, remember, remembered, scrollBoxes, span, whole} from './common.js';
+import {api, html, lbl, remember, remembered, scrollBoxes, span} from './common.js';
 import {bring, overlay, put} from './chart.js';
 import {adopt, known, prices, problem, ready, refuse, stamp, start} from './inputs.js';
+import {cancel, finish, job} from './jobs.js';
 import * as show from './results.js';
 
 const MAX_CONTEXT = 1024;                            /* bars sent to the forecast server, at most */
@@ -11,13 +12,13 @@ const shows = {};                                    /* the price file each tool
 const head = {forecaster: {title: 'No forecast yet', status: ''}, backtester: {title: 'No backtest yet', status: ''}};
 let live = null, asked = 0, waiting = false;         /* the forecast on screen; how often one was asked for, and whether one is on its way */
 let record = null;                                   /* how good Kronos was on the prices of the forecast, if that was tested */
-let run = null, log = [], job = null;                /* the run on screen, the list of all runs, the job in the background: {id, who started it} */
+let run = null, log = [];                            /* the run on screen, the list of all runs */
 let inputs = null;                                   /* the inputs the run belongs to; null when the page holds others */
 let tab = 'performance', wanted = {}, rows = null;   /* the open tab, the trade filters and the trades they leave */
 let chosen = null;                                   /* the trade shown with its levels */
 let papers = [], turn = Promise.resolve(), heard = 0;     /* what trades on paper or did, the last question about it, and when it was answered */
 
-const wait = ms => new Promise(done => setTimeout(done, ms)), calm = matchMedia('(prefers-reduced-motion: reduce)');
+const calm = matchMedia('(prefers-reduced-motion: reduce)');
 function say(who, text, title) {
   head[who].status = text;
   if (title) head[who].title = title;
@@ -26,6 +27,7 @@ function say(who, text, title) {
 
 /* ---------- what the tool in front shows ---------- */
 function paint(animate) {
+  if (!head[tool]) return;                           /* a tool without a chart is in front */
   const file = shows[tool] || shows.forecaster || shows.backtester;
   say(tool, head[tool].status);
   $('#out').hidden = !file;
@@ -112,31 +114,8 @@ async function testing(id) {
   witness(state === 'cancelled' ? 'Cancelled. The forecasts it had finished are kept, so a new test starts further on.' : error);
 }
 
-/* ---------- the job in the background: one at a time, whichever tool started it ---------- */
-/* Shows in `box` how far it is until it is over, and returns how it ended. */
-async function finish(id, who, box, heading) {
-  const going = $(`#tools a[href="#/${who}"] small`);
-  job = {id, who};
-  box.innerHTML = html`<div class="stack">${heading}<p></p><progress aria-label="Progress"></progress><p class="mut"></p><button class="btn ghost" data-cancel>Cancel</button></div>`;
-  const [stage, left] = box.querySelectorAll('p'), bar = box.querySelector('progress');
-  let reply;
-  do {
-    try { reply = await api('jobs/' + id); } catch (e) {
-      reply = e.offline ? {state: 'running', lost: true} : {state: 'failed', error: e.message};
-    }
-    if (reply.state !== 'running') break;
-    const {done, total, seconds_left: seconds} = reply;
-    if (!reply.lost) stage.textContent = reply.stage + (total ? `: ${whole(done)} of ${whole(total)}` : '');
-    if (total) Object.assign(bar, {max: total, value: done}); else if (!reply.lost) bar.removeAttribute('value');
-    left.textContent = reply.lost ? OFFLINE + ' I keep trying.' : seconds == null ? '' : about(seconds) + ' left for this step';
-    if (!reply.lost) going.textContent = total ? Math.floor(done / total * 100) + '%' : '';
-    await wait(1000);
-  } while (true);
-  job = null;
-  going.textContent = '';
-  return reply;
-}
-async function resume(id) {                          /* a job that was started in another window or before a reload */
+/* ---------- a job that was started in another window or before a reload ---------- */
+async function resume(id) {
   const {kind} = id ? await api('jobs/' + id).catch(() => ({})) : {};
   if (!kind || job) return;
   if (kind === 'accuracy') return testing(id);
@@ -344,7 +323,7 @@ $('[data-view=workspace]').addEventListener('click', e => {
   const on = name => e.target.closest(`[data-${name}]`), hit = name => on(name)?.dataset[name];
   if (on('run')) launch();
   if (on('adopt')) adopt(run).then(() => { inputs = stamp('backtester'); go('backtester/inputs'); }, e => say('backtester', e.message));
-  if (on('cancel')) { on('cancel').textContent = 'Cancelling ...'; api(`jobs/${job.id}/cancel`, {}).catch(e => say('backtester', e.message)); }
+  if (on('cancel')) cancel(on('cancel'), e => say('backtester', e.message));
   if (on('test')) test();
   if (on('tab')) open(hit('tab'));
   if (on('open')) openRun(hit('open'), true).then(() => { scrollTo(0, 0); $('#title').focus(); });

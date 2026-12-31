@@ -6,18 +6,23 @@
 
 /* White paper, black type, hairlines. One habit is borrowed from spreadsheets: what you can edit is shaded, what was worked out is white. */
 :root{
-  --fg:#000;--mut:#666;--ctl:#767676;--line:#d9d9d9;--soft:#f5f5f5;
+  --bg:#fff;--fg:#000;--mut:#666;--ctl:#767676;--line:#d9d9d9;--soft:#f5f5f5;--rule:#ececec;--shade:rgba(0,0,0,.12);--over:#333;
   --mono:"JetBrains Mono",ui-monospace,Menlo,Consolas,monospace;
   --t1:.8rem;--t2:.9rem;--t3:1rem;--t4:1.25rem;--t5:1.75rem;
   --s1:.25rem;--s2:.5rem;--s3:1rem;--s4:1.5rem;--s5:2.5rem;
   --tap:2.25rem;                                    /* height of a control; 44px where a finger has to hit it */
 }
+/* The same page at night: black paper, white type. The chart is a picture, so it is turned over as a whole. Print stays white. */
+@media screen{
+  .dark{color-scheme:dark;--bg:#0d0d0d;--fg:#f2f2f2;--mut:#a0a0a0;--ctl:#8a8a8a;--line:#333;--soft:#1c1c1c;--rule:#262626;--shade:rgba(255,255,255,.16);--over:#ccc}
+  .dark #chart{filter:invert(.95) hue-rotate(180deg)}
+}
 @media(pointer:coarse),(max-width:767px){:root{--tap:44px}summary{line-height:var(--tap)}}
 
 /* Everything is in rem, and rem grows with the screen: 15px on a phone up to 25px on a 4K display. */
-html{font-size:clamp(15px,11px + .36vw,36px);-webkit-text-size-adjust:100%;scrollbar-gutter:stable}      /* the chart keeps its width when a page gets long enough to scroll */
+html{font-size:calc(clamp(15px,11px + .36vw,36px)*var(--size,1));-webkit-text-size-adjust:100%;scrollbar-gutter:stable}      /* the chart keeps its width when a page gets long enough to scroll */
 *{box-sizing:border-box;font-variant-ligatures:none}
-body{margin:0;min-height:100vh;display:flex;flex-direction:column;background:#fff;color:var(--fg);font:400 var(--t3)/1.5 var(--mono);
+body{margin:0;min-height:100vh;display:flex;flex-direction:column;background:var(--bg);color:var(--fg);font:400 var(--t3)/1.5 var(--mono);
   padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
 main{flex:1}
 .wrap{width:100%;padding:0 clamp(1rem,2.5vw,2.5rem)}
@@ -35,9 +40,9 @@ a{color:inherit}
 /* controls */
 button,select,input,textarea{font:inherit;color:inherit;border-radius:0}
 .btn{display:inline-flex;align-items:center;justify-content:center;min-height:max(2.75rem,44px);padding:0 1.25rem;font-weight:700;font-size:var(--t2);
-  background:var(--fg);color:#fff;border:1px solid var(--fg);cursor:pointer;text-decoration:none}
-.btn.ghost{background:#fff;color:var(--fg)}
-.btn:hover{background:#333}.btn.ghost:hover{background:var(--soft)}
+  background:var(--fg);color:var(--bg);border:1px solid var(--fg);cursor:pointer;text-decoration:none}
+.btn.ghost{background:var(--bg);color:var(--fg)}
+.btn:hover{background:var(--over)}.btn.ghost:hover{background:var(--soft)}
 .btn:disabled{opacity:.35;cursor:not-allowed}
 .link{min-height:var(--tap);padding:0;background:none;border:0;text-align:left;text-decoration:underline;text-underline-offset:.2em;cursor:pointer}
 .link:hover{text-decoration-thickness:2px}
@@ -49,14 +54,15 @@ textarea{display:block;padding:var(--s2);line-height:1.6;resize:vertical}
 [aria-invalid=true]{border:2px solid var(--fg)}
 @media(pointer:coarse){select,.n,textarea{font-size:max(16px,var(--t2))}}      /* below 16px iPhones zoom into the field */
 
-/* the two tools: the open one is black and carries the line, the other one waits in grey */
-#tools{display:flex;justify-content:space-between;border-bottom:1px solid var(--line)}
-#tools nav{display:flex;gap:var(--s5)}
-#tools nav a{position:relative;display:flex;align-items:center;min-height:max(3.25rem,44px);font-size:var(--t4);color:var(--mut);text-decoration:none;transition:color .2s}
+/* the tools: the open one is black and carries the line, the others wait in grey */
+#tools{border-bottom:1px solid var(--line)}
+#tools nav{display:flex;gap:var(--s4);margin-bottom:-1px;overflow-x:auto;scrollbar-width:none}
+#tools nav a{position:relative;flex:none;display:flex;align-items:center;min-height:max(3.25rem,44px);font-size:var(--t3);color:var(--mut);text-decoration:none;transition:color .2s}
+#tools nav a:focus-visible{outline-offset:-2px}#tools nav a[href='#/settings']{margin-left:auto}
 #tools nav a:hover,#tools [aria-current]{color:var(--fg)}#tools [aria-current]{font-weight:700}
-#tools nav a::after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:3px;background:var(--fg);transform:scaleX(0);transform-origin:left;transition:transform .2s}
+#tools nav a::after{content:"";position:absolute;left:0;right:0;bottom:0;height:3px;background:var(--fg);transform:scaleX(0);transform-origin:left;transition:transform .2s}
 #tools [aria-current]::after{transform:none}
-#tools small{position:absolute;left:100%;margin-left:var(--s2);font-size:var(--t1);font-weight:400;color:var(--mut)}#tools [aria-current] small{display:none}      /* how far a run is, for whoever is in the other tool */
+#tools small:not(:empty){margin-left:var(--s2);font-size:var(--t1);font-weight:400;color:var(--mut)}#tools [aria-current] small{display:none}      /* how far a job is, for whoever is in another tool */
 [data-tool=forecaster] [data-for=backtester],[data-tool=backtester] [data-for=forecaster]{display:none!important}
 
 /* page parts */
@@ -66,7 +72,7 @@ textarea{display:block;padding:var(--s2);line-height:1.6;resize:vertical}
 #status{flex:1 1 0;min-width:0;font-size:var(--t2);line-height:1.35}
 .end{margin-left:auto}
 .grid{display:grid;grid-template-columns:minmax(0,1fr);gap:1px}
-.pane{min-width:0;padding:var(--s3) var(--s3) var(--s4);background:#fff;outline:1px solid var(--line)}
+.pane{min-width:0;padding:var(--s3) var(--s3) var(--s4);background:var(--bg);outline:1px solid var(--line)}
 .stack>*+*{margin-top:var(--s3)}.stack>[hidden]:first-child+*{margin-top:0}
 .row{display:flex;flex-wrap:wrap;gap:var(--s2) var(--s3);align-items:center}
 .bad{font-weight:700}
@@ -88,7 +94,7 @@ textarea{display:block;padding:var(--s2);line-height:1.6;resize:vertical}
 .field>.why{grid-column:1/-1;padding:var(--s2) 0;border:0}
 #costs .field{grid-template-columns:minmax(0,5fr) minmax(0,3fr)}#own{min-height:var(--tap)}
 .answers{display:flex;flex-wrap:wrap;gap:var(--s2);margin-top:var(--s2)}
-.runbar{position:sticky;bottom:var(--strip,0);z-index:2;margin:0 -1px;padding:var(--s3) 1px;background:#fff;border-top:1px solid var(--line)}      /* Run is always in reach */
+.runbar{position:sticky;bottom:var(--strip,0);z-index:2;margin:0 -1px;padding:var(--s3) 1px;background:var(--bg);border-top:1px solid var(--line)}      /* Run is always in reach */
 .runbar p{max-width:none}#refused:not(:empty){padding-bottom:var(--s2);font-weight:700}
 .runbar .row p{flex:1 1 20rem}
 kbd{font-family:inherit}@media(pointer:coarse){kbd{display:none}}
@@ -96,7 +102,7 @@ kbd{font-family:inherit}@media(pointer:coarse){kbd{display:none}}
 /* chart viewer: the canvas as before; only what is around it follows the rest of the page */
 #chart{width:100%;height:clamp(18rem,55vh,60rem);font:400 1rem/1.65 "IBM Plex Mono",monospace}
 .frame{position:relative}
-#find{position:absolute;right:5.5rem;bottom:2.75rem;z-index:3;min-height:var(--tap);padding:0 var(--s3);font-size:var(--t1);background:#fff;border:1px solid var(--ctl);cursor:pointer}
+#find{position:absolute;right:5.5rem;bottom:2.75rem;z-index:3;min-height:var(--tap);padding:0 var(--s3);font-size:var(--t1);background:var(--bg);border:1px solid var(--ctl);cursor:pointer}
 #find:hover{border-color:var(--fg)}
 #note{margin-top:var(--s2)}
 #trade{margin-top:var(--s3);padding-top:var(--s3);border-top:1px solid var(--line)}#trade:empty{display:none}
@@ -106,8 +112,8 @@ kbd{font-family:inherit}@media(pointer:coarse){kbd{display:none}}
 .cells dt{color:var(--mut);font-size:var(--t1)}.cells dd{margin:0;font-size:var(--t2);white-space:nowrap}
 .tb{display:flex;flex-wrap:wrap;gap:.6rem 1.25rem;align-items:center;margin-bottom:.6rem;font-size:var(--t1)}
 .seg{display:flex;flex-wrap:wrap;gap:.35rem .6rem;align-items:center}
-.seg button{min-height:var(--tap);min-width:var(--tap);padding:0 .7rem;border:1px solid var(--fg);background:#fff;color:var(--fg);cursor:pointer}
-.seg button:hover{background:var(--soft)}.seg button[aria-pressed=true]{background:var(--fg);color:#fff}
+.seg button{min-height:var(--tap);min-width:var(--tap);padding:0 .7rem;border:1px solid var(--fg);background:var(--bg);color:var(--fg);cursor:pointer}
+.seg button:hover{background:var(--soft)}.seg button[aria-pressed=true]{background:var(--fg);color:var(--bg)}
 .seg label{display:flex;align-items:center;gap:.4rem;min-height:var(--tap)}.seg label:has(:disabled){opacity:.4}
 .seg input[type=number]{width:3.6rem;min-height:var(--tap);padding:0 .3rem;background:var(--soft);border:0;border-bottom:1px solid var(--ctl)}
 #horizon{font-size:var(--t1)}
@@ -135,8 +141,8 @@ kbd{font-family:inherit}@media(pointer:coarse){kbd{display:none}}
 .data .few>*{color:var(--mut)}
 time{white-space:nowrap}
 .scroll+p{margin-top:var(--s2)}
-.tall tr{background:#fff}
-.tall thead th{position:sticky;top:0;z-index:1;background:#fff;box-shadow:0 1px 0 var(--fg)}
+.tall tr{background:var(--bg)}
+.tall thead th{position:sticky;top:0;z-index:1;background:var(--bg);box-shadow:0 1px 0 var(--fg)}
 .tall tbody th{position:sticky;left:0;background:inherit}
 .tall tr[tabindex]{cursor:pointer;height:var(--tap)}.tall tr[tabindex]:focus-visible{outline-offset:-2px}
 .tall tbody tr:hover,.tall tr[aria-current=true]{background:var(--soft)}.tall tr[aria-current=true]{font-weight:700}
@@ -148,7 +154,7 @@ time{white-space:nowrap}
 .maps select{padding-right:0}
 
 .data.heat{width:auto}
-.data.heat td{min-width:5.5em;padding:.3rem var(--s2);border:1px solid #fff}
+.data.heat td{min-width:5.5em;padding:.3rem var(--s2);border:1px solid var(--bg)}
 .data.heat th{min-width:0;padding-right:var(--s2);border:0}
 .data.heat tbody th{text-align:right}
 .data.heat small{color:inherit}
@@ -159,8 +165,8 @@ time{white-space:nowrap}
 .checks{padding:0;list-style:none;font-size:var(--t2)}
 .checks li{display:grid;grid-template-columns:4ch minmax(0,1fr);gap:var(--s3);padding:.35rem 0;border-bottom:1px solid var(--line)}
 .checks b{font-weight:400}.checks .no b{font-weight:700}
-progress{display:block;width:100%;height:.6rem;appearance:none;border:1px solid var(--fg);background:#fff}
-progress::-webkit-progress-bar{background:#fff}progress::-webkit-progress-value{background:var(--fg)}progress::-moz-progress-bar{background:var(--fg)}
+progress{display:block;width:100%;height:.6rem;appearance:none;border:1px solid var(--fg);background:var(--bg)}
+progress::-webkit-progress-bar{background:var(--bg)}progress::-webkit-progress-value{background:var(--fg)}progress::-moz-progress-bar{background:var(--fg)}
 .tabs{position:relative;display:flex;gap:var(--s4);overflow-x:auto;margin-bottom:var(--s4);border-bottom:1px solid var(--line);scrollbar-width:none}
 .tabs button{flex:none;min-width:44px;min-height:44px;padding:0;font-size:var(--t2);text-align:left;background:none;border:0;border-bottom:3px solid transparent;color:var(--mut);cursor:pointer;transition:color .2s}
 .tabs button:hover{color:var(--fg)}.tabs button:focus-visible{outline-offset:-2px}
@@ -178,11 +184,11 @@ progress::-webkit-progress-bar{background:#fff}progress::-webkit-progress-value{
 .sets>.wide{grid-column:1/-1}
 .words .data td{white-space:normal;overflow-wrap:anywhere}.words .data th{width:1px}
 @media(min-width:768px){.words .data th:first-child{white-space:nowrap}}
-#paper{position:sticky;bottom:0;z-index:4;display:flex;gap:var(--s3);align-items:center;justify-content:space-between;padding-top:var(--s2);padding-bottom:max(var(--s2),env(safe-area-inset-bottom));background:#fff;border-top:1px solid var(--fg)}
+#paper{position:sticky;bottom:0;z-index:4;display:flex;gap:var(--s3);align-items:center;justify-content:space-between;padding-top:var(--s2);padding-bottom:max(var(--s2),env(safe-area-inset-bottom));background:var(--bg);border-top:1px solid var(--fg)}
 #paper p{max-width:none;font-size:var(--t2);overflow-wrap:anywhere}
 #paper .link{display:inline-grid;align-content:center;grid-template-columns:auto auto;gap:0 var(--s3);text-decoration:none}#paper b{font-weight:400;text-decoration:underline;text-underline-offset:.2em}#paper .link:hover b{text-decoration-thickness:2px}
 #paper .btn{flex:none}
-#paper.loud{background:var(--fg);color:#fff}#paper.loud .btn{background:#fff;color:var(--fg);border-color:#fff}#paper.loud .btn:hover{background:var(--soft)}#paper.loud :focus-visible{outline-color:#fff}
+#paper.loud{background:var(--fg);color:var(--bg)}#paper.loud .btn{background:var(--bg);color:var(--fg);border-color:var(--bg)}#paper.loud .btn:hover{background:var(--soft)}#paper.loud :focus-visible{outline-color:var(--bg)}
 #tools[hidden]~#paper{display:none}
 
 /* where the real price ended among the simulated ones, one small picture per distance */
@@ -199,10 +205,10 @@ progress::-webkit-progress-bar{background:#fff}progress::-webkit-progress-value{
 .pic+.pic{margin-top:var(--s4)}
 .pic svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
 .plot path,.key path{fill:none;stroke:var(--fg);stroke-width:2;stroke-linejoin:round;vector-effect:non-scaling-stroke}
-.plot .rule{stroke:#ececec;stroke-width:1}
+.plot .rule{stroke:var(--rule);stroke-width:1}
 .plot .thin,.key .thin{stroke:var(--ctl);stroke-width:1.5}
 .plot .dash,.key .dash{stroke-dasharray:6 4}.plot .dot,.key .dot{stroke-dasharray:1.5 4}
-.plot .fill{fill:rgba(0,0,0,.12);stroke-width:1}
+.plot .fill{fill:var(--shade);stroke-width:1}
 .pic span{position:absolute;left:100%;padding-left:1ch;transform:translateY(-50%);white-space:nowrap}
 .days{position:relative;height:1.6em;margin-right:7ch}
 .days span{position:absolute;transform:translateX(-50%);white-space:nowrap}
@@ -211,7 +217,7 @@ progress::-webkit-progress-bar{background:#fff}progress::-webkit-progress-value{
 
 /* layout */
 @media(max-width:767px){
-  #tools nav a{font-size:var(--t3)}
+  #tools nav a{font-size:var(--t2)}
   #paper .link{grid-template-columns:auto}
   .bar{flex-wrap:wrap}#title,#status{order:1;flex:1 0 100%}#title{font-size:var(--t3)}#status{min-height:1.35em}
   .tb{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin-right:calc(-1*var(--s3))}.tb .seg{flex:none;flex-wrap:nowrap}      /* one row to push along, so the chart starts high on the screen */

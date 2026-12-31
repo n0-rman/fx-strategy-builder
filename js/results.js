@@ -212,9 +212,9 @@ const missing = (run, name) => html`<p class="mut">${run.why[name] || 'This was 
 function heatmap(run) {
   const h = run.heatmap;
   if (!h) return missing(run, 'heatmap');
-  const best = Math.max(...h.cells.flat().map(c => c.expectancy_r ?? 0)), greys = ['#ececec', '#d9d9d9', '#c4c4c4', '#a3a3a3'], rows = h.y?.values ?? [''], others = Object.entries(h.others || {});
-  const shade = v => v > 0 ? greys[Math.min(3, Math.floor(v / best * 4))] : '#fff';
-  return html`<div class="scroll"><table class="data heat"><caption><span>Average R per trade, and below it the number of trades. Darker is better, white earned nothing${h.best && ', the outlined cell is the best'}. Bars from ${period(h.first, h.last)} only${others.length > 0 && html`, with ${others.map(([k, v]) => `${k} = ${v}`).join(', ')}`}.</span></caption>
+  const best = Math.max(...h.cells.flat().map(c => c.expectancy_r ?? 0)), greys = [8, 15, 23, 36], rows = h.y?.values ?? [''], others = Object.entries(h.others || {});
+  const shade = v => v > 0 ? `color-mix(in srgb, var(--fg) ${greys[Math.min(3, Math.floor(v / best * 4))]}%, var(--bg))` : 'none';
+  return html`<div class="scroll"><table class="data heat"><caption><span>Average R per trade, and below it the number of trades. The stronger the shade the better, without one it earned nothing${h.best && ', the outlined cell is the best'}. Bars from ${period(h.first, h.last)} only${others.length > 0 && html`, with ${others.map(([k, v]) => `${k} = ${v}`).join(', ')}`}.</span></caption>
     <thead><tr><th></th><th scope="colgroup" class="l" colspan="${h.x.values.length}">${h.x.name}</th></tr><tr><th scope="col">${h.y?.name}</th>${h.x.values.map(v => html`<th scope="col">${v}</th>`)}</tr></thead><tbody>${h.cells.map((row, i) => html`<tr><th scope="row">${rows[i]}</th>${row.map((c, j) =>
     html`<td style="background:${shade(c.expectancy_r)}" class="${h.best?.[0] === i && h.best[1] === j ? 'best' : ''}">${signed(c.expectancy_r)}<small>${whole(c.trades)}</small></td>`)}</tr>`)}</tbody></table></div><p class="${h.state === 'isolated' ? 'bad' : ''}">${h.note}</p>`;
 }

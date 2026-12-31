@@ -106,3 +106,18 @@ Generator holds search and workflow. Settings (type size, defaults for account a
 ## Left out, and why
 Accounts and log-in (the tool runs on one computer), a price feed and other people's data (their licence), the chat assistant and its keys, compiled or
 source Expert Advisors for MetaTrader (they place real orders; this tool never does).
+
+## How the page is put together
+- `forecast.html` holds the frame: one `<section data-view="NAME">` per tool with its `h1` and an empty `<div class="body">`. A tool's module writes into its own
+  body and touches no other. Single tools listen to the event `view` and draw when `tool` is theirs. The modules use the globals of the page script
+  (`$`, `$$`, `go`, `tool`, `view`, `draft`, `once`) and the helpers of `js/common.js` (`api`, `html`, `table`, `num`, `share`, `inR`, `when`, `scrollBoxes` ...).
+- `js/jobs.js`: `finish(id, who, box, heading)` shows and follows a job, `job` is the one that runs, `cancel(button, trouble)`.
+- `js/inputs.js` holds what a run needs (price file, costs, size). A tool that starts a job takes it from there and says in one line what it will use,
+  with a link to change it.
+- Events between tools: `collection` (something was added or removed), `stored` (a price file came in), `job` with `{id, kind}` (one that was found running after a reload).
+- Look: `.pane` in a `.grid` with hairlines, `h2` and `h3`, `table()` for every list, `.field` for a labelled control, `.seg` for a choice of few,
+  `.btn` for the one main action and `.btn.ghost` for others, `.link` in text, `.word` for a verdict, `.checks` for reasons, `.notice` for a warning,
+  `plot()` and `follow()` in results.js for curves. Colours only through the variables of `terminal.css`, sizes only through `--t*` and `--s*`. No icons, no
+  cards, no rounded corners, no colour, no pop-ups: a question is asked where the button was. Every state is written: empty, working, failed, done.
+- Works with the keyboard alone, at 375 px width without sideways scrolling of the page, controls 44 px high for fingers, dark and light.
+- Words: short sentences, plain English, no long dash. A number without meaning is not shown. What is only luck is called luck.

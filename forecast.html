@@ -3,15 +3,17 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Forecaster and Backtester, Altanbagana</title>
+<title>Strategy lab, Altanbagana</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7'/%3E%3Cg stroke='white' stroke-width='2'%3E%3Cpath d='M11 6v20M21 5v22'/%3E%3C/g%3E%3Crect x='8' y='12' width='6' height='9' fill='white'/%3E%3Crect x='18' y='9' width='6' height='13' fill='white'/%3E%3C/svg%3E">
 <link rel="preload" href="fonts/jetbrains-mono-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="fonts/ibm-plex-mono-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="terminal.css">
+<script>/* before the first paint, so that a dark page never flashes white */
+try{const s=JSON.parse(localStorage.getItem('fx_settings'))||{};document.documentElement.classList.toggle('dark',!!s.dark);document.documentElement.style.setProperty('--size',s.size||1)}catch{}</script>
 </head>
 <body>
 <header class="wrap" id="tools" hidden>
-  <nav aria-label="Tools"><a href="#/forecaster">Forecaster<small></small></a><a href="#/backtester">Backtester<small></small></a></nav>
+  <nav aria-label="Tools"><a href="#/forecaster">Forecaster<small></small></a><a href="#/backtester">Backtester<small></small></a><a href="#/generator">Generator<small></small></a><a href="#/collection">Collection</a><a href="#/portfolio">Portfolio</a><a href="#/data">Data</a><a href="#/settings">Settings</a></nav>
 </header>
 <main class="wrap">
 
@@ -122,6 +124,13 @@
   </div>
 </section>
 
+<!-- THE OTHER TOOLS: one view each. Its module writes everything below the heading: js/generator.js, collection.js, portfolio.js, data.js, settings.js -->
+<section data-view="generator" hidden><header class="bar"><h1 tabindex="-1">Generator</h1></header><div class="body"></div></section>
+<section data-view="collection" hidden><header class="bar"><h1 tabindex="-1">Collection</h1></header><div class="body"></div></section>
+<section data-view="portfolio" hidden><header class="bar"><h1 tabindex="-1">Portfolio</h1></header><div class="body"></div></section>
+<section data-view="data" hidden><header class="bar"><h1 tabindex="-1">Data</h1></header><div class="body"></div></section>
+<section data-view="settings" hidden><header class="bar"><h1 tabindex="-1">Settings</h1></header><div class="body"></div></section>
+
 <p class="mut small disclaimer">Not financial advice. Forecasts are statistical estimates and can be wrong.</p>
 </main>
 <footer class="wrap foot">&copy; 2026 Altanbagana. All rights reserved.</footer>
@@ -132,7 +141,7 @@
 <script defer src="vendor/lightweight-charts.standalone.production.js"></script>
 <script type="module" src="js/workspace.js"></script>
 <script>
-/* This script: the two tools and their views, the terms gate, reading a price file.
+/* This script: the tools and their views, the terms gate, reading a price file.
    js/chart.js: the chart and what is drawn on it.  js/inputs.js: price files on the server, strategy, costs.
    js/workspace.js: forecasts and runs.  js/results.js: results as text and tables.  The modules use the names declared here. */
 const FSTEP=30;   /* minutes per step of a live forecast */
@@ -142,17 +151,19 @@ const ROLES=[['time','Date / time'],['open','Open'],['high','High'],['low','Low'
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 
 /* ---------- tools, views and the terms gate ---------- */
-/* Addresses: #/forecaster/inputs, #/backtester/workspace and so on. #/backtester alone opens the view that tool was left in. */
+/* Addresses: #/forecaster/inputs, #/backtester/workspace and so on. #/backtester alone opens the view that tool was left in. The others have one view. */
 const left={__proto__:null,forecaster:'inputs',backtester:'inputs'};
+const SINGLE=['generator','collection','portfolio','data','settings'];
 const OLD={__proto__:null,forecast:'forecaster/inputs',input:'forecaster/inputs',workspace:'forecaster/workspace'};   /* addresses of earlier versions */
 let tool='forecaster',view='',after='forecaster/inputs';
 let accepted=false; try{accepted=!!sessionStorage.getItem('fx_tos')}catch(e){}
 function route(){
-  const hash=location.hash.replace(/^#\/?/,''),[t,v=left[t]]=(OLD[hash]||hash).split('/'),known=left[t]&&['inputs','workspace'].includes(v);
-  if(known&&!accepted)after=t+'/'+v;                    /* where to go once the terms are accepted */
-  const open=known&&accepted,at=open?t+'/'+v:'terms',next=open?v:'terms';
+  const hash=location.hash.replace(/^#\/?/,''),[t,v=left[t]]=(OLD[hash]||hash).split('/'),single=SINGLE.includes(t),known=single||left[t]&&['inputs','workspace'].includes(v);
+  const own=single?t:t+'/'+v;
+  if(known&&!accepted)after=own;                        /* where to go once the terms are accepted */
+  const open=known&&accepted,at=open?own:'terms',next=open?single?t:v:'terms';
   if(hash!==at)history.replaceState(null,'','#/'+at);
-  if(open){tool=t;left[t]=v;document.body.dataset.tool=t}else{$('#agree').checked=false;$('#accept').disabled=true}
+  if(open){tool=t;if(!single)left[t]=v;document.body.dataset.tool=t}else{$('#agree').checked=false;$('#accept').disabled=true}
   $('#tools').hidden=!open;
   $$('#tools nav a').forEach(a=>a.ariaCurrent=a.hash==='#/'+tool?'page':null);
   $$('[data-view]').forEach(s=>s.hidden=s.dataset.view!==next);
