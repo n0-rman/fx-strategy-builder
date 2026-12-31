@@ -26,20 +26,40 @@ def figures(trades, days, equity, gross=False):
     the trading day of each value. With `gross` the trades count before costs; `equity` must then be the gross curve."""
     years = float(days[-1] - days[0] + 1) / YEAR
     r = np.array([(t.gross if gross else t.net) / t.risk for t in trades])
-    found = {**of_trades(r), **of_account(days, equity, years), "years": years, "per_year": len(r) / years}
+    found = {**of_trades(r, spells(trades)), **of_account(days, equity, years), "years": years, "per_year": len(r) / years}
     why = {name: reason for name, reason in found.items() if isinstance(reason, str)}
     return {**found, **dict.fromkeys(why), "why": why}
 
 
-def of_trades(r):
-    """Figures of the trades, given in R. A text in the place of a figure is the reason why it is missing."""
+def spells(trades):
+    """The number of the spell each trade belongs to. Trades that were open together win and lose together, so they are one."""
+    out, over, number = [0] * len(trades), -1, -1
+    for i in sorted(range(len(trades)), key=lambda i: trades[i].entry_bar):
+        number += trades[i].entry_bar >= over
+        out[i], over = number, max(over, trades[i].exit_bar)
+    return np.array(out, int)
+
+
+def standard_error(r, spell):
+    """How far the average R is off by luck. Only whole spells are independent of each other."""
+    n, off = len(r), np.bincount(spell, r - r.mean())
+    if len(off) == n:
+        return float(r.std(ddof=1)) / sqrt(n)
+    return sqrt(len(off) / (len(off) - 1) * float(off @ off)) / n
+
+
+def of_trades(r, spell=None):
+    """Figures of the trades, given in R. A text in the place of a figure is the reason why it is missing. Without their `spells`
+    the trades count as independent."""
     won, lost, n = r[r > 0], r[r < 0], len(r)
+    spell = np.arange(n) if spell is None else spell
     found = {"trades": n, "wins": len(won), "losses": len(lost), "total_r": float(r.sum()), "losing_streak": longest(r < 0)}
     for have, need, what in ((n, MIN_TRADES, "trades"), (len(won), MIN_SIDE, "winning trades"),
-                             (len(lost), MIN_SIDE, "losing trades")):
+                             (len(lost), MIN_SIDE, "losing trades"),
+                             (len(set(spell.tolist())), MIN_TRADES, "trades that were not open together")):
         if have < need:
             return {**found, **dict.fromkeys(AVERAGES, f"Needs {need} {what}, so far {have}.")}
-    mean, margin = float(r.mean()), MARGIN * float(r.std(ddof=1)) / sqrt(n)
+    mean, margin = float(r.mean()), MARGIN * standard_error(r, spell)
     low, high = usual_streaks(r < 0)
     return {**found, "win_rate": len(won) / n, "avg_win_r": float(won.mean()), "avg_loss_r": float(lost.mean()),
             "expectancy_r": mean, "expectancy_low": mean - margin, "expectancy_high": mean + margin,
@@ -110,6 +130,14 @@ def usual_streaks(lost, runs=1000):
         now = (now + 1) * column
         most = np.maximum(most, now)
     return (int(x) for x in np.percentile(most, [5, 95], method="nearest"))
+
+
+def score(trades):
+    """The average R in standard errors, by which settings are chosen. None if too little stands behind it."""
+    r, spell = np.array([t.r for t in trades]), spells(trades)
+    if len(r) < MIN_TRADES or spell.max() + 1 < MIN_TRADES or not (error := standard_error(r, spell)) > 0:
+        return None
+    return float(r.mean()) / error
 
 
 # ---------- luck of the best of several tries: Bailey and Lopez de Prado, "The Deflated Sharpe Ratio" ----------

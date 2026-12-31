@@ -6,7 +6,7 @@ unseen stretch begins, and the newest prices are cut off before anything is work
 from collections import Counter
 from dataclasses import asdict
 from itertools import pairwise
-from math import ceil, sqrt
+from math import ceil
 from typing import NamedTuple
 
 import numpy as np
@@ -273,10 +273,10 @@ def train(bars, signals, grid, begin, cuts, costs, sizing, progress):
         decided = signals(params)
         for k, cut in enumerate(cuts):
             progress("Trying every setting on the older prices", i * len(cuts) + k, len(grid) * len(cuts))
-            r = np.array([t.r for t in simulate(bars, decided, costs, sizing, start=begin, end=cut).trades])
-            table["trades"][i, k] = len(r)
-            if len(r) >= MIN_TRADES and r.std() > 0:
-                table["average"][i, k], table["score"][i, k] = r.mean(), r.mean() / r.std(ddof=1) * sqrt(len(r))
+            trades = simulate(bars, decided, costs, sizing, start=begin, end=cut).trades
+            table["trades"][i, k] = len(trades)
+            if (score := metrics.score(trades)) is not None:
+                table["average"][i, k], table["score"][i, k] = np.mean([t.r for t in trades]), score
     return table
 
 
@@ -462,17 +462,13 @@ def buy_and_hold(bars, run, costs, equity):
 def futures(trades, per_year, seed, progress):
     """Other orders of luck: 5,000 runs that draw from the trades at random. Drawdowns are measured after each trade. Trades that
     were open together win and lose together, so they are drawn as one. None if they were too rarely apart to draw from."""
-    groups, over = [], -1
-    for t in sorted(trades, key=lambda t: t.entry_bar):
-        if t.entry_bar >= over:
-            groups.append([])
-        groups[-1].append((t.r, t.net / t.balance, t.risk / t.balance))
-        over = max(over, t.exit_bar)
-    if len(groups) < MIN_TRADES:
+    spell = metrics.spells(trades)
+    n = int(spell.max()) + 1
+    if n < MIN_TRADES:
         return None
-    rng, n, share = np.random.default_rng([seed, 2]), len(groups), len(groups) / len(trades)
+    rng, share = np.random.default_rng([seed, 2]), n / len(trades)
     year = max(1, round(per_year * share))
-    r, gain, risked = np.array([np.sum(group, axis=0) for group in groups]).T
+    r, gain, risked = (np.bincount(spell, x) for x in zip(*[(t.r, t.net / t.balance, t.risk / t.balance) for t in trades]))
     without_edge = gain - r.sum() / len(trades) * risked
     account = lambda moves: np.cumprod(np.maximum(1 + moves, 0), axis=1)        # a loss beyond the whole account ends it
     deepest = lambda path, start: (np.maximum(np.maximum.accumulate(path, axis=1), start) - path).max(axis=1)

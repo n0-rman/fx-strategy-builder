@@ -115,12 +115,6 @@ def straight(values):
     return float(np.corrcoef(np.arange(len(values)), values)[0, 1] ** 2)
 
 
-def score(run):
-    """The average R in standard errors, by which a backtest chooses its settings too."""
-    r = np.array([t.r for t in run.trades])
-    return float(r.mean() / r.std(ddof=1) * sqrt(len(r))) if len(r) >= MIN_TRADES and r.std() > 0 else -np.inf
-
-
 def fails(stats, wanted, part):
     """Which figure of a stretch keeps a candidate out, "" if none does. A figure that is not known fulfils nothing."""
     for name, limits in wanted.items():
@@ -152,8 +146,9 @@ def attempt(market, text, criteria):
 
 def kept(market, strategy, old, new, train, check):
     """A strategy as the collection keeps it. `since` is the first day of the newer prices."""
-    (days, returns), (later, more) = market.daily(old), market.daily(new)
-    return {"name": strategy.name, "text": strategy.text, "train": train, "check": check, "score": score(old), "older": len(days),
+    (days, returns), (later, more), score = market.daily(old), market.daily(new), metrics.score(old.trades)
+    return {"name": strategy.name, "text": strategy.text, "train": train, "check": check, "older": len(days),
+            "score": -np.inf if score is None else score,
             "days": np.r_[days, later], "returns": np.r_[returns, more], "since": str(np.datetime64(int(later[0]), "D"))}
 
 

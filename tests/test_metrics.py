@@ -18,8 +18,9 @@ KEYS = ["trades", "wins", "losses", *AVERAGES, "total_r", "money", "growth", "ma
         "losing_streak", *RATIOS, "calmar", "years", "per_year", "why"]
 
 
-def trade(net, gross=None, risk=100.0):
-    return SimpleNamespace(net=net, gross=net if gross is None else gross, risk=risk)
+def trade(net, gross=None, risk=100.0, bars=(0, 0)):
+    return SimpleNamespace(net=net, gross=net if gross is None else gross, risk=risk, r=net / risk, entry_bar=bars[0],
+                           exit_bar=bars[1])
 
 
 def weekdays(n):
@@ -51,6 +52,18 @@ def test_trade_figures_by_hand():
     spread = sqrt((12 * 1.8 ** 2 + 18 * 1.2 ** 2) / 29)                           # distances from the average of 0.2
     assert f["expectancy_low"] == pytest.approx(0.2 - 1.96 * spread / sqrt(30)) == pytest.approx(-0.33491, abs=1e-5)
     assert f["expectancy_high"] == pytest.approx(0.2 + 1.96 * spread / sqrt(30)) == pytest.approx(0.73491, abs=1e-5)
+
+
+def test_trades_that_were_open_together_count_as_one_witness():
+    """Every trade of ORDER twice at the same time: twice the trades, but not one more thing that happened."""
+    alone = [trade(t.net, bars=(10 * i, 10 * i + 5)) for i, t in enumerate(TRADES)]
+    twice = [*alone, *(trade(t.net, bars=(t.entry_bar + 1, t.exit_bar + 3)) for t in alone)]
+    one, two = figures(alone, *FLAT), figures(twice, *FLAT)
+    assert [two[k] for k in AVERAGES[3:6]] == pytest.approx([one[k] for k in AVERAGES[3:6]])
+    assert metrics.score(twice) == pytest.approx(metrics.score(alone)) == pytest.approx(0.2 / (0.53491 / 1.96), abs=1e-4)
+    few = [trade(t.net, bars=(i // 3, i // 3 + 1)) for i, t in enumerate(TRADES * 2)]     # 60 trades in 20 spells
+    assert metrics.score(few) is None
+    assert figures(few, *FLAT)["why"]["expectancy_low"] == "Needs 30 trades that were not open together, so far 20."
 
 
 def test_gross_leaves_the_costs_out():
