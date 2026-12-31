@@ -2,19 +2,22 @@
 
 One local Python server, one web page, no build step. The browser holds inputs and draws results; Python does the maths.
 
-    forecast.html, terminal.css, js/     INPUT and WORKSPACE views
+    forecast.html, terminal.css, js/     the page: one view per tool, see "The page"
     server.py                            static files, /api/forecast, everything else under /api/ goes to terminal/api.py
     fast_kronos.py                       Kronos sampling
     terminal/
       data.py         bars, clock detection, quality checks, resampling, trading days, sessions, regimes
-      store.py        one SQLite file (runs/terminal.db): forecasts, datasets, runs, holdouts, paper sessions
+      store.py        one SQLite file (runs/terminal.db): forecasts, datasets, runs, holdouts, collection, paper sessions
       signals.py      Kronos forecasts as signals: past bars only, fixed seeds, cached
       expression.py   safe expression language and indicators
       strategy.py     Strategy base class, YAML strategies, instruments, validation
       engine.py       Signals, Costs, Sizing; fills, gaps, funding, position size, trades
+      manage.py       the key `manage` of a strategy: stops that move, exits by time, several trades at once
       metrics.py      trade and equity statistics, Deflated Sharpe Ratio
       validate.py     windows, sensitivity, walk-forward, Monte Carlo, baselines, cost stress, holdout, verdict
       research.py     Kronos accuracy, breakdowns, features, comparison
+      blocks.py       building blocks, templates and workflows of the generator
+      lab.py          search, optimizer, stress, other markets, workflow, portfolio
       paper.py        paper trading: a finished backtest goes on with its settings frozen, on prices made after Start
       api.py          routes and the background job
     strategies/       YAML and Python strategies
@@ -36,7 +39,11 @@ Git ignores it, together with `data/` and `cache/`. Nothing under `terminal/` im
 8. Kronos is skipped only where the rest of the rule already decides; a cross needs bar `i` and bar `i - 1`.
 9. A strategy that uses Kronos is judged only on trades signalled from 1 July 2024 on, after the model's training data ends.
 10. The heatmap uses only bars before the first unseen window. The holdout is in no other figure.
-11. What paper trading has recorded stays as it is, whatever a later price file or a changed program says about it.
+11. The lab never reads the locked prices, and what it has shown counts as shown (`summary.until`). Every candidate and every setting it
+    tries counts as a try in the Deflated Sharpe Ratio of later studies on overlapping dates of the same pair.
+12. Trades that were open together win and lose together, so error margins, scores and Monte Carlo count them as one.
+13. A strategy without `manage` trades exactly as if that key did not exist.
+14. What paper trading has recorded stays as it is, whatever a later price file or a changed program says about it.
 
 ## Contracts
 
@@ -78,8 +85,11 @@ Frozen dataclass of equal-length numpy arrays, oldest first.
 
     get(key), put(key, closes)                       float32 (samples, h); shape and type survive
     save_dataset(dataset), dataset(id), datasets()
-    save_run(kind, spec, summary, result, daily=None) -> id;  run(id);  runs()
+    save_run(kind, spec, summary, result, daily=None) -> id;  run(id);  runs(*kinds)
     attempts(symbol, first, last)                    daily unseen returns of earlier studies on overlapping dates
+    tried(symbol, first, last)                       how many candidates and settings the lab tried on them
+    needs(id), remove_dataset(id)                    a price file stays while a run or an entry of the collection was made from it
+    add_entry(...), entries(), entry(id), change_entry(id, name, weight), remove_entry(id)      the collection
     holdout(symbol), lock_holdout(symbol, first, last), open_holdout(symbol, run)
     save_paper(session), paper(id), papers()         paper trading; a session has the id of its run
 
@@ -138,6 +148,7 @@ A Python file in `strategies/` holds one class that extends `Strategy` and write
 | exit_long, exit_short | bool | leave at the next open |
 | stop | float64 | distance in price from the entry fill; NaN means no trade |
 | target | float64 | distance in price from the entry fill; NaN means none |
+| plan | manage.Plan | how open trades are managed; None if they are left alone |
 
     name, text, defaults {name: value}, params {name: [values]}, risk, timeframe (seconds or None), uses_kronos, kronos (KronosSettings)
     path                        of a Python file, None for the text language, which cannot look ahead
@@ -151,6 +162,49 @@ A Python file in `strategies/` holds one class that extends `Strategy` and write
     load_yaml(text, name), load_folder(path) -> [{"file", "strategy" or "error"}], load_instruments(path), check_lookahead(...)
 
 `StrategyError(ValueError)` carries `problems = [{"where", "line", "message"}]`, all of them at once where possible.
+
+### Language (`expression.py`)
+Functions take one or more whole numbers, each a number or a parameter: `macd(12, 26)`, `stochastic(14, 3)`.
+
+| group | words |
+|---|---|
+| Averages | `ema(n)` `sma(n)` `wma(n)` `smma(n)` |
+| Trend | `adx(n)` `plus_di(n)` `minus_di(n)` `macd(fast, slow)` `macd_signal(fast, slow, n)` `trix(n)` `alligator_jaw` `alligator_teeth` `alligator_lips` |
+| Momentum | `rsi(n)` `stochastic(n, slow)` `stochastic_signal(n, slow, d)` `cci(n)` `williams(n)` `demarker(n)` `momentum(n)` (price difference) `change(n)` `rvi(n)` `rvi_signal(n)` `awesome` `accelerator` `bulls(n)` `bears(n)` |
+| Volatility | `atr(n)` `stdev(n)` |
+| Volume | `mfi(n)` `force(n)` `obv(n)` `accumulation(n)` (both: sum over the last n bars) `facilitation` `average_volume(n)` |
+| Levels | `highest(n)` `lowest(n)` `fractal_high` `fractal_low` (known two bars after the top) `prev_open` `prev_high` `prev_low` `prev_close` |
+| Shapes (conditions) | `inside_bar` `pin_bar_up` `pin_bar_down` `narrow_range(n)` |
+
+Bands (Bollinger, Keltner, envelopes) and differences of two lengths need no word of their own: `sma(20) + 2 * stdev(20)`, `rsi(7) - rsi(21)`.
+
+`expression.catalog()` -> `[{"word", "group", "says", "args": [{"name", "default", "low", "high"}], "kind": "number" | "condition", "scale": "price" |
+"distance" | "percent" | "other", "typical"}]`: every word the editor offers, prices, clock and Kronos included. `says` is one short sentence.
+
+### Managing a trade (`manage.py`)
+```yaml
+manage:
+  trail: "atr(14) * 2"       # the stop follows the best close at this distance; it never moves back
+  break_even: 1              # once a close is this many R ahead, the stop goes to the entry
+  max_bars: 48               # leave at the next open after so many bars
+  exit_hours: [21, 23]       # leave at the first open in these hours, on the file's clock; the end is not included
+  exit_friday: 20            # leave at the first open on Friday from this hour on
+  max_spread: 2              # in pips: no entry when the spread at the open is wider
+  wait_after_exit: 4         # bars without an entry after an exit
+  wait_after_entry: 4        # bars between two entries
+  once_per: day              # day or week: at most one entry in each
+  opposite: ignore           # what a signal for the other side does to an open trade: ignore, close, reverse, reduce (closes the oldest)
+  add: signal                # more trades beside the open one, on the same side: signal, or loss (the close went add_step against the last entry)
+  add_step: "atr(14)"        # price distance, needed for add: loss
+  max_trades: 3              # open at the same time; more than 1 needs add
+  after_loss: 2              # the risk of the next trade is multiplied by this after each loss in a row (martingale)
+  after_loss_most: 4         # but never by more than this
+```
+Weekdays and hours of entries need no key: `weekday < 5 and hour >= 8`. A side is left out by leaving out its entry rule. Numbers may be parameters.
+Each added trade is a trade of its own with its own stop, target and size. `Signals` gets a field `plan` (None without `manage`), and `simulate` hands
+over to `manage.simulate` when there is one, so no caller changes. `manage.KEYS` -> `[{"key", "says", "kind", "default", "choices"?, "low"?, "high"?}]`.
+
+The rules in detail, with trades worked out by hand, are 16 to 27 in `tests/oracle.md`.
 
 ### Engine (`engine.py`)
 
@@ -176,14 +230,15 @@ side. Funding is what you pay in percent per year, negative if you earn. `kind` 
 | gross, spread, slippage, commission, funding, net | money; `gross - spread - slippage - commission - funding == net` |
 | r | net / risk |
 | mae, mfe | worst and best open result in R |
-| reason | stop, gap (past the stop at an open), target, signal, end; on paper also hand: closed because the person pressed Stop |
+| reason | stop, gap (past the stop at an open), target, signal, end; with a plan also moved (a stop that had moved), time, opposite; on paper also hand: closed because the person pressed Stop |
 | capped, both | size cut by the leverage limit; stop and target touched in the same bar, counted as stop |
 
 ### Statistics (`metrics.py`, `validate.py`, `research.py`)
 
     metrics.figures(trades, days, equity, gross=False) -> dict     the keys under "figures" below
     metrics.daily(bars, start, equity) -> (days, values)           account at the end of each trading day, Monday to Friday
-    metrics.deflated_sharpe(returns, others) -> dict
+    metrics.deflated_sharpe(returns, others, searched=0) -> dict
+    metrics.spells(trades), score(trades)                          which trades were open together; the average R in standard errors
 
     validate.study(bars, strategy, costs, sizing, kronos, store, equity, progress, seed) -> dict      the run result below
     validate.open_holdout(bars, strategy, costs, sizing, kronos, store, equity, study, progress) -> dict
@@ -232,8 +287,35 @@ What `GET /api/runs/ID` returns for a backtest. Times are seconds on the chart's
      "breakdowns": [{"name", "chance", "note", "rows": [{"label", "trades", "win_rate", "expectancy_r", "total_r"}]}],
      "features": [{"name", "correlation", "chance", "low", "middle", "high"}],
      "verdict": {"word": "Lost money" | "Not proven" | "Passes these tests", "text", "reasons": [{"ok": true | false | null, "text"}]},
+     "more": {"stats": [{"name", "kind", "all", "long", "short"}], "months": {"years": [{"year", "months": [12 growths or null], "total"}]},
+              "by": {"hold", "exit_hour", "reason": rows as in a breakdown}, "scatter": [[mae, mfe, r]]},      older runs lack it
      "warnings": ["..."]
     }
+
+### The lab (`lab.py`, `blocks.py`)
+
+Every job is a run with a kind of its own; the list of backtests shows only studies and holdouts. `lab.Market` holds the prices the lab may see:
+`train` is their older 70%, `check` the rest. `stats` are the figures `lab.STATS`, null where too little stands behind them. Nothing is
+chosen by `check` unless the criteria ask for it, and then the reply says that `check` confirms nothing. Kronos only remembers here: the lab
+never starts new forecasts, and `noise` refuses other prices or settings for a strategy that uses it.
+
+| job | body besides `kind` | result |
+|---|---|---|
+| tune | as `study` | `{stretches, original: row, top: [row], tried, note}`, row: `{params, train: stats, check: stats}` |
+| noise | `run`, `changes: {name: bool}` of `lab.CHANGES`, `times` 20 to 500, `seed` | `{original, changes, times, profitable, bands: {day, low, mid, high, original}, spread: {figure: [p5, p50, p95]}, verdict}` |
+| markets | `run`, `datasets: [id]` | `{rows: [{dataset, stats, curve: {day, net}, error?}], verdict}` |
+| search | `dataset, costs, sizing, equity, template, criteria, minutes, tries, keep, seed` | `{tried, passed, refused: {reason: n}, stretches, luck, kept: [id]}` |
+| workflow | `dataset, costs, sizing, equity, input: "search" or "collection", search?, stages, keep, rank` | `{stages: [{kind, in, out, note}], tried, kept: [id]}` |
+
+`criteria`: `{"train": {figure: {"least"?, "most"?}}, "check": {...}}`. `template`: `{entry: [block], filters: [block], max_filters, stops: {low, high},
+targets: {low, high}, sides, manage}`. A stage is `validate` (`criteria`), `tune`, `walk` (`least` R), `noise` (`changes, times, least`) or
+`markets` (`datasets, least`). A block is a pair of rules, one for each side. A candidate is the YAML text of a strategy, so whatever is
+found can be read, changed and tested like any other. Of those that trade nearly the same days only the best is kept. A search or a workflow
+that is cancelled, also by the end of the server, keeps what it found and has a `run`.
+
+An entry of the collection is `{id, created, name, symbol, step, dataset, source, train, check, since, weight}`, one with its text also `text`.
+`since` is the first day that did not choose it. `weight` null means that it is not in the portfolio. Weights are not scaled: two entries at
+1 risk twice as much as one.
 
 ### Test of Kronos
 
@@ -290,7 +372,7 @@ While a session is not stopped, a line at the bottom of every view shows its sta
       "state": "waiting" | "running" | "alert" | "limit" | "stopped" | "error", "error": text | null,
       "fall", "last", "ended", "age",            in R; the last known bar on the chart's clock, its end in UTC, and the seconds since then
       "figures", "why", "curve", "trades",       as in a run result; without a bar after Start null, {}, null and []
-      "open": trade | null, "events": [{"at", "kind": "alert" | "limit", "fall"}],
+      "open": [trades], "events": [{"at", "kind": "alert" | "limit", "fall"}],
       "log": [{"at", "kind": "start" | "stop" | "prices" | "refused" | "alert" | "limit", "name"?, "differ"?, "bars"?, "last"?, "text"?, "fall"?}]}]
 
 ### HTTP
@@ -301,17 +383,47 @@ computer the server answers with a plain 403.
 | route | body or reply |
 |---|---|
 | POST /api/forecast | `{interval_minutes, steps, candles}` -> `{times, low, mid, high, paths, samples, own}`: the `honest` range; `own` is `[low, mid, high]` at the end as Kronos itself put them |
-| GET /api/setup | `{strategies: [{file, name, text, error?, params, defaults, uses_kronos}], instruments: {name: costs}, datasets: [...], job}` |
+| GET /api/setup | `{strategies: [{file, name, text, error?, params, defaults, uses_kronos}], instruments: {name: costs}, datasets: [...], job, language, manage, blocks, templates, designs}` |
 | POST /api/datasets | `{name, symbol, clock?, spread_unit?, written?, columns}` -> dataset without its bars; before that it carries on the paper sessions of this pair and timeframe |
 | GET /api/datasets/ID/bars?step=S | `{time, open, high, low, close, volume}` |
+| GET /api/datasets/ID/statistics | `{groups: [{name, rows: [[label, value, unit?]]}]}` |
+| POST /api/datasets/ID/part | `{first?, last?, bars?, step?}` -> a new dataset cut from this one |
+| POST /api/datasets/ID/remove | the datasets that are left; 409 while something was made from it |
+| POST /api/datasets/ID/lines | `{strategy: {text}, step?}` -> `{time, step, lines: [{text, values, scale}]}`: the indicators in its rules |
 | POST /api/check | `{strategy: {file} or {text}, dataset?}` -> `{name, params, defaults, uses_kronos, horizons, forecasts, seconds}` |
 | GET /api/datasets/ID/accuracy?step=S | `{run}`: the last test of Kronos on this file with the model and settings in use, or null |
-| POST /api/jobs | `{kind: "study", dataset, strategy: {file} or {text}, costs, sizing, kronos, equity}`, `{kind: "holdout", run}` or `{kind: "accuracy", dataset, step?}` -> `{id}`; 409 while one runs |
+| POST /api/jobs | `{kind: "study", dataset, strategy: {file} or {text}, costs, sizing, kronos, equity}`, `{kind: "holdout", run}` or `{kind: "accuracy", dataset, step?}`, or a job of the lab -> `{id}`; 409 while one runs |
 | GET /api/jobs/ID | `{id, kind, state: "running" / "done" / "failed" / "cancelled", stage, done, total, seconds_left, error, problems, run}` |
 | POST /api/jobs/ID/cancel | the same; the job stops at its next step |
 | GET /api/runs | `[{id, created, kind, name, symbol, step, verdict, until, trades, expectancy_r, growth, max_drawdown}]`; `until`: end of the last bar it used, in UTC |
 | GET /api/runs/ID | the run result, or the test of Kronos; `holdout` is `seen` as soon as another run of the pair has opened the locked prices |
 | GET /api/runs/ID/forecast/N | `{signal, times, low, mid, high, paths}`: what Kronos said at the signal of trade N, from the store |
+| GET /api/runs/ID/latest?kind=K | `{run}`: the last `noise`, `markets` or `tune` made for this backtest, or null |
+| GET /api/collection, GET /api/collection/ID | the entries, the newest first; one with its text |
+| POST /api/collection | `{action: "add" / "import" / "rename" / "weigh" / "remove", ...}` -> the entries |
+| GET /api/portfolio | `{entries, stats, check, since, curve: {day, net, drawdown, parts}, correlation, alike, months, note}` |
 | POST /api/compare | `{runs: [id]}` -> `{runs, day, curves, correlation}`: accounts on shared days, correlation of daily returns |
 | GET /api/paper | every paper session, the newest first |
 | POST /api/paper | `{action: "start", run}` or `{action: "stop", run?}` -> the same list; without a run it stops all; 409 if it runs already, or if the strategy file or Kronos has changed since the run |
+
+## The page
+- `forecast.html` holds the frame: one `<section data-view="NAME">` per tool with its `h1` and an empty `<div class="body">`. A tool's module writes into its own
+  body and touches no other. Single tools listen to the event `view` and draw when `tool` is theirs. The modules use the globals of the page script
+  (`$`, `$$`, `go`, `tool`, `view`, `draft`, `once`) and the helpers of `js/common.js` (`api`, `html`, `table`, `num`, `share`, `inR`, `when`, `scrollBoxes` ...).
+- `js/jobs.js`: `finish(id, who, box, heading)` shows and follows a job, `job` is the one that runs, `cancel(button, trouble)`.
+- `js/inputs.js` holds what a run needs (price file, costs, size). A tool that starts a job takes it from there and says in one line what it will use,
+  with a link to change it.
+- Events between tools: `collection` (something was added or removed), `stored` (a price file came in), `using` (it is the one in use), `lines` (indicators for
+  the chart), `job` with `{id, kind}` (one that was found running after a reload).
+- Look: `.pane` in a `.grid` with hairlines, `h2` and `h3`, `table()` for every list, `.field` for a labelled control, `.seg` for a choice of few,
+  `.btn` for the one main action and `.btn.ghost` for others, `.link` in text, `.word` for a verdict, `.checks` for reasons, `.notice` for a warning,
+  `plot()` and `follow()` in results.js for curves. Colours only through the variables of `terminal.css`, sizes only through `--t*` and `--s*`. No icons, no
+  cards, no rounded corners, no colour, no pop-ups: a question is asked where the button was. Every state is written: empty, working, failed, done.
+- Works with the keyboard alone, at 375 px width without sideways scrolling of the page, controls 44 px high for fingers, dark and light.
+- Words: short sentences, plain English, no long dash. A number without meaning is not shown. What is only luck is called luck.
+- `js/editor.js`: the text is the strategy. The form reads it and changes single lines; what it cannot show stays a line of text.
+
+## Left out, and why
+
+No log-in (it runs on one computer), no price feed or prices of others (their licence), no chat assistant, and no export of Expert Advisors for
+MetaTrader: those place real orders, and this tool never does.
