@@ -59,13 +59,15 @@ const verdict = content => { $('#verdict').innerHTML = html`<div class="stack">$
    returns             {times: [unix s], low: [], mid: [], high: [], paths: [[]], own: [low, mid, high]}   (10th, 50th and 90th percentile of the
                        simulated closes, widened and around the last price; `own` is what Kronos itself said about the end) */
 async function forecast() {
-  const {c, step, title} = shows.forecaster, mine = ++asked, made = stamp('forecaster'), need = Math.ceil(MAX_CONTEXT * Math.max(FSTEP, step) / Math.max(1, step));
+  const file = shows.forecaster, {step, title} = file, mine = ++asked, made = stamp('forecaster'), need = Math.ceil(MAX_CONTEXT * Math.max(FSTEP, step) / Math.max(1, step));
   horizon();
   recall();
   if (step > FSTEP) return;
   waiting = true;
   say('forecaster', 'Working out the forecast ...', title);
   try {
+    const ended = (await known(file))?.last ?? Infinity, c = file.c.filter(x => x.time <= ended);      /* without a bar that was still forming when the file was saved */
+    if (mine !== asked) return;
     const f = await api('forecast', {interval_minutes: FSTEP, steps: $('#days').value * 1440 / FSTEP, candles: c.slice(-need)});
     if (mine !== asked) return;
     [live, waiting] = [{...f, step: FSTEP, from: {time: c.at(-1).time, value: c.at(-1).close}, made}, false];

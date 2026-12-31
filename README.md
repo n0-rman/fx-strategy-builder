@@ -104,8 +104,6 @@ The verdict is one of three: *Lost money*, *Not proven* or *Passes these tests*.
 | `tests/` | about 1,100 tests |
 | `docs/architecture.md` | how the parts fit together |
 
-`main.py`, `chart.py`, `prepare_data.py` and `organize_fx.py` are older scripts for the command line. The page does not use them.
-
 ## Tests
 
 ```bash

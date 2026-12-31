@@ -7,7 +7,7 @@ markers = ["model: loads the real Kronos weights (slower; deselect with -m 'not 
 
 [tool.ruff]
 line-length = 130
-extend-exclude = ["Kronos", "vendor", "organize_fx.py"]          # third-party code and a standalone helper
+extend-exclude = ["Kronos", "vendor"]          # third-party code
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "B", "UP", "SIM", "RUF"]

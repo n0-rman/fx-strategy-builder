@@ -287,6 +287,22 @@ def test_after_a_reload_the_run_and_its_prices_are_there_again(page, prices):
     assert where(page) == first
 
 
+def test_the_forecast_leaves_out_a_bar_that_was_still_forming(visitor, site, tmp_path, monkeypatch):
+    unfinished, asked, forecast = invent(tmp_path / "EURUSD_unfinished.csv", 6000, 30), [], server.forecast
+    monkeypatch.setattr(server, "forecast", lambda body: asked.append(body["candles"][-1]["time"]) or forecast(body))
+    begins = int(datetime(2026, 12, 18, 21, 30, tzinfo=timezone.utc).timestamp())
+    for saved, last in ((begins + 600, begins - 1800), (begins + 1800, begins)):
+        os.utime(unfinished, (saved, saved))
+        visitor.open("about:blank")
+        visitor.open(site)
+        if visitor.js("view === 'terms'"):
+            accept(visitor)
+        visitor.upload("#file", unfinished)
+        visitor.until("$('#msg').textContent.startsWith('Ready')")
+        run(visitor)
+        assert asked[-1] == last
+
+
 def test_a_place_the_person_chose_survives_the_next_forecast(page):
     before = where(page)
     scroll(page, 40)
