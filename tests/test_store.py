@@ -99,6 +99,41 @@ def test_earlier_tries_on_overlapping_days(store):
     assert store.attempts("USDJPY", 100, 200) == []
 
 
+def test_what_the_lab_did_is_known_but_not_listed(store):
+    days = lambda first, last: ([first, last], [])
+    mine = store.save_run("study", {}, {"symbol": "EURUSD", "until": 50}, {})
+    found = store.save_run("search", {}, {"symbol": "EURUSD", "until": 70, "tried": 500}, {}, days(100, 200))
+    store.save_run("tune", {}, {"symbol": "EURUSD", "until": 60, "tried": 25}, {}, days(190, 300))
+    store.save_run("search", {}, {"symbol": "GBPUSD", "until": 90, "tried": 7}, {}, days(100, 200))
+    abroad = store.save_run("markets", {}, {"symbol": "EURUSD", "until": 10, "others": {"USDJPY": 80, "GBPUSD": 40}}, {})
+    assert [r["id"] for r in store.runs()] == [mine]
+    assert store.runs("search", "markets")[0]["id"] == abroad and len(store.runs("search")) == 2
+    assert [store.tried("EURUSD", *span) for span in ((0, 99), (150, 160), (195, 400), (301, 400))] == [0, 500, 525, 0]
+    assert store.shown("EURUSD") == (70, found) and store.shown("USDJPY") == (80, abroad)
+    assert store.shown("GBPUSD")[0] == 90 and store.shown("USDCHF") == (0, None)
+    assert len(store.attempts("EURUSD", 0, 1000)) == 0
+
+
+def test_the_collection_keeps_a_text_once(store):
+    given = {"name": "a", "symbol": "EURUSD", "step": HOUR, "dataset": "ab12", "text": "one", "source": "found",
+             "since": "2024-01-02", "train": {"trades": 40, "sharpe": None}, "check": {"trades": 9}, "days": [5, 6],
+             "returns": [0.1, -0.2]}
+    first = store.add_entry(**given)
+    assert store.add_entry(**{**given, "name": "b"}) == first != store.add_entry(**{**given, "step": 60})
+    again = Store(store.path)
+    found = again.entry(first)
+    assert {k: found[k] for k in given if k not in ("days", "returns")} == {
+        k: given[k] for k in given if k not in ("days", "returns")} and found["weight"] is None
+    assert found["days"].tolist() == [5, 6] and found["returns"].tolist() == [0.1, -0.2]
+    assert [e["step"] for e in again.entries()] == [60, HOUR] and not {"text", "days", "returns"} & set(again.entries()[0])
+    store.change_entry(first, "c", 0.5)
+    assert (again.entry(first)["name"], again.entry(first)["weight"]) == ("c", 0.5)
+    assert store.needs("ab12") and not store.needs("cd34")
+    for entry in store.entries():
+        store.remove_entry(entry["id"])
+    assert again.entries() == [] and again.entry(first) is None and not store.needs("ab12")
+
+
 def test_the_first_lock_stays_and_every_look_is_remembered(store):
     assert store.holdout("EURUSD") is None
     store.lock_holdout("EURUSD", 1000, 2000)

@@ -6,7 +6,7 @@ program, so it is only ever loaded from the strategies folder and never from any
 """
 import itertools, math, re, textwrap, traceback
 from copy import copy
-from dataclasses import fields, replace
+from dataclasses import replace
 from decimal import Decimal
 from numbers import Real
 from pathlib import Path
@@ -15,9 +15,11 @@ from types import SimpleNamespace
 import numpy as np
 import yaml
 
+from terminal import manage
 from terminal.engine import Costs, Signals
 from terminal.expression import (
-    KRONOS, RESERVED, Evaluator, ExpressionError, Listener, asks_kronos, drop_kronos, first_bar, parse, suggest, walk)
+    KRONOS, RESERVED, Evaluator, ExpressionError, Listener, Node, asks_kronos, drop_kronos, first_bar, parse, suggest, walk,
+    written)
 from terminal.signals import KronosSettings
 
 MAX_FILE, MAX_SETS, MAX_PROBLEMS = 20_000, 400, 20
@@ -27,11 +29,12 @@ COSTS = {"pip": (0.0001, 10), "spread": (0, 1000), "slippage": (0, 100), "commis
 JUMPS = (.0003, .001, .003, .01, .05) * 2               # first moves after a change in the lookahead check, one per cut
 RULES = {"entry_long": "long", "entry_short": "short", "exit_long": "exit_long", "exit_short": "exit_short"}  # key: Signals field
 ENTRIES, DISTANCES = ("entry_long", "entry_short"), ("stop", "target")
-KEYS = ("name", *RULES, "stop", "target", "target_r", "risk_per_trade", "timeframe", "params", "defaults", "require", "kronos")
+KEYS = ("name", *RULES, "stop", "target", "target_r", "risk_per_trade", "timeframe", "params", "defaults", "require", "kronos",
+        "manage")
 STOPS, TARGETS = "stop (price distance)", "target_r (multiple of the stop) or target (price distance)"
 NICKNAMES = {"entry": "entry_long or entry_short", "exit": "exit_long or exit_short", "long": "entry_long",
              "short": "entry_short", "risk": "risk_per_trade", "stop_loss": STOPS, "sl": STOPS, "take_profit": TARGETS,
-             "tp": TARGETS}
+             "tp": TARGETS, **{key: f"{key} below manage, with two spaces in front" for key in manage.KNOWN}}
 # What goes wrong inside a Python strategy. Not every Exception: the API cancels a run with one of its own.
 MISTAKES = (ArithmeticError, AssertionError, AttributeError, ImportError, LookupError, MemoryError, NameError, OSError,
             RuntimeError, SystemExit, TypeError, ValueError)
@@ -98,18 +101,23 @@ class Strategy:
         if not isinstance(given, Signals):
             raise self.error("", "decide() must end with: return Signals(long=..., short=..., exit_long=..., exit_short=..., "
                                  "stop=..., target=...).")
+        if not isinstance(given.plan, manage.Plan | None):
+            raise self.error("plan", "This must be a Plan of terminal/manage.py, for example Plan(max_bars=48), or be left out.")
         settled, out = self.settled(bars), {}
-        for name in (field.name for field in fields(Signals)):
-            values, number = np.asarray(getattr(given, name)), name in DISTANCES
+        told = {name: getattr(given, name) for name in (*RULES.values(), *DISTANCES)}
+        moves = {f"manage {key}": values for key in manage.DISTANCES if (values := getattr(given.plan, key, None)) is not None}
+        for name, values in (told | moves).items():
+            values, number = np.asarray(values), name not in RULES.values()
             if values.dtype.kind not in ("fiu" if number else "b") or values.shape not in ((), settled.shape):
                 raise self.error(name, f"decide() must give one {'number' if number else 'True or False'} per bar here.")
             out[name] = np.where(settled & np.isfinite(values), values.astype(float), np.nan) if number else settled & values
-        for name in DISTANCES[:1] if "target_r" in self.lines else DISTANCES:
+        for name in (*(DISTANCES[:1] if "target_r" in self.lines else DISTANCES), *moves):
             share = (out[name] / bars.close)[~np.isnan(out[name])]
             if len(share) and np.median(share) > .2:
                 raise self.error(name, "This must be a distance, not a price. For 1.5 ATR write atr(14) * 1.5. For 20 pips write "
                                        "0.0020 (yen pairs: 0.20).")
-        return Signals(**out)
+        plan = given.plan and replace(given.plan, **{name.removeprefix("manage "): out.pop(name) for name in moves})
+        return Signals(**out, plan=plan)
 
     def error(self, where, message):
         return fault(self.file, message, where, self.lines.get(where))
@@ -136,7 +144,8 @@ class Strategy:
 
 
 class RuleStrategy(Strategy):
-    """The rules of a YAML file. `rules` holds them parsed, by key, and `sets` the parameter sets that `require` allows."""
+    """The rules of a YAML file. `rules` holds them parsed, by key, and `sets` the parameter sets that `require` allows. What
+    stands below manage is there as "manage trail" and so on if it is a number, and in `choices` if it is a word."""
 
     def __init__(self, **given):
         vars(self).update(given)
@@ -157,13 +166,25 @@ class RuleStrategy(Strategy):
             signals[name], maybe = work.holds(self.rules[key], True, settled) if key in self.rules else (never, never)
             if key in ENTRIES:
                 entered = entered | maybe
-        distance = lambda key: work.number(self.rules[key], entered) if key in self.rules else np.nan
+        needed = settled if self.choices.get("add") == "loss" else entered          # such a trade begins without a signal
+        distance = lambda key: work.number(self.rules[key], needed) if key in self.rules else np.nan
         stop, target = distance("stop"), distance("target")
         if "target" in self.rules:                      # to the engine an unknown target is none, but this strategy wants one
             signals |= {name: signals[name] & ~np.isnan(target) for name in ("long", "short")}
         if "target_r" in self.rules:
             target = stop * distance("target_r")
-        return Signals(**signals, stop=stop, target=target)
+        return Signals(**signals, stop=stop, target=target, plan=self.plan(work, settled, target))
+
+    def plan(self, work, settled, target):
+        """The lines below manage with the numbers of this parameter set, None if there are none."""
+        given, made = dict(self.choices), {"distance": np.asarray, "whole": int, "number": float}
+        for name, kind in ((name, one["kind"]) for name, one in manage.KNOWN.items() if f"manage {name}" in self.rules):
+            rule = self.rules[f"manage {name}"]
+            given[name] = (tuple(int(work.number(part, settled)) for part in rule.args) if kind == "hours" else
+                           made[kind](work.number(rule, settled)))
+        if "add_step" in given and "target" in self.rules:      # nothing is added where this strategy knows no target
+            given["add_step"] = np.where(np.isnan(target), np.nan, given["add_step"])
+        return manage.Plan(**given) if given else None
 
     def parts(self, bars, params, kronos=None):
         """How often each rule was true, and how its parts lead there: behind "and" a part is counted among the bars that passed
@@ -185,7 +206,8 @@ class RuleStrategy(Strategy):
             return None
         rules = {key: drop_kronos(rule) if key in RULES else rule for key, rule in self.rules.items()}
         rules = {key: rule for key, rule in rules.items() if rule and not asks_kronos(rule)}
-        if unfinished(rules) or any(key not in rules for key in self.rules if key not in ("exit_long", "exit_short")):
+        lost = [key for key in self.rules if key not in rules and key not in ("exit_long", "exit_short")]
+        if lost or unfinished(rules, self.choices):
             return None
         params = {word: values for word, values in self.params.items() if word in names(rules.values())}
         keep = lambda one: {word: one[word] for word in params}
@@ -200,8 +222,8 @@ def combinations(params):
 
 def names(rules):
     """The parameters these rules use."""
-    used = {node.args[-1] for rule in rules for node in walk(rule) if node.op in ("param", "call")}
-    return {word for word in used if isinstance(word, str)}
+    used = [node.args[node.op == "call":] for rule in rules for node in walk(rule) if node.op in ("param", "call")]
+    return {word for args in used for word in args if isinstance(word, str)}
 
 
 def horizons(rules, params):
@@ -210,18 +232,22 @@ def horizons(rules, params):
     return sorted({h for given in asked for h in params.get(given, [given])})
 
 
-def unfinished(rules):
+def unfinished(rules, choices):
     """[(key, message)] for what is missing or does not go together."""
-    out = []
+    out, turns = [], choices.get("opposite", "ignore") != "ignore"
+    ways_out = {"target", "target_r", *(f"manage {key}" for key in manage.WAYS_OUT if key != "break_even")}
     if not set(ENTRIES) & set(rules):
         out.append(("", 'There is no entry rule. Add, for example, entry_long: "close > highest(20)".'))
     if "stop" not in rules:
         out.append(("", 'stop is missing; it sets the position size. Try stop: "atr(14) * 1.5".'))
     if "target" in rules and "target_r" in rules:
         out.append(("target", "Use target or target_r, not both."))
+    if turns and len(set(ENTRIES) & set(rules)) == 1:
+        out.append(("manage opposite", "There is only one entry rule, so a signal for the other side never comes. Add the other "
+                                       "rule or delete this."))
     for side in ("long", "short"):
         enter, leave = f"entry_{side}", f"exit_{side}"
-        if enter in rules and not {leave, "target", "target_r"} & set(rules):
+        if enter in rules and not {leave, *ways_out} & set(rules) and not turns:
             out.append((enter, f"Nothing closes a winning {side} trade. Add target_r: 2 or an {leave} rule."))
         if leave in rules and enter not in rules:
             out.append((leave, f"There is no {enter}, so this closes nothing. Add that rule or delete this one."))
@@ -302,7 +328,7 @@ class Page:
                 self.wrong(spot, f"This is on line {self.lines[spot]} already. Keep one of the two.", line)
             elif known is None or word in known:
                 self.lines[spot], found[word] = line, value
-            elif isinstance(value, yaml.SequenceNode) and not where:
+            elif isinstance(value, yaml.SequenceNode) and not where and word not in NICKNAMES:
                 self.wrong(spot, "If this is a parameter, it belongs below params, with two spaces in front.", line)
             else:
                 self.wrong(spot, f'I don\'t know "{word[:30]}". {suggest(word[:30], known, {} if where else NICKNAMES)}', line)
@@ -363,6 +389,16 @@ class Page:
         except ExpressionError as e:
             return self.wrong(where, str(e))
 
+    def step(self, where, node, params):
+        """A number below manage as a rule. The two of exit_hours are the parts of one."""
+        kind = manage.KNOWN[where.removeprefix("manage ")]["kind"]
+        if kind != "hours":
+            return self.rule(where, node, "number", params, fixed=kind != "distance")
+        if not isinstance(node, yaml.SequenceNode) or len(node.value) != 2:
+            return self.wrong(where, "Two hours belong here, [from, to], for example [21, 23].")
+        parts = [self.rule(where, one, "number", params, fixed=True) for one in node.value]
+        return None if None in parts else Node("number", "hours", tuple(parts), "")
+
     def defaults(self, given, params):
         """The value of every parameter for a single run: the one given, otherwise the middle one."""
         for word, value in given.items():
@@ -409,7 +445,11 @@ def load_yaml(text, name="Your strategy"):
     """The strategy in a YAML text. Raises StrategyError with everything that is wrong with it."""
     page = Page(str(name)[:80])
     keys = page.section("", page.read(text), KEYS)
-    for key, message in [] if page.problems else unfinished(keys):              # what seems to be missing may just be misspelled
+    steps = page.section("manage", keys.pop("manage", None), manage.KNOWN)
+    words = [key for key in steps if manage.KNOWN[key]["kind"] == "choice"]
+    choices = {key: (page.word(f"manage {key}", steps.pop(key)) or "").lower() for key in words}
+    keys |= {f"manage {key}": node for key, node in steps.items()}
+    for key, message in [] if page.problems else unfinished(keys, choices):     # what seems to be missing may just be misspelled
         page.wrong(key, message)
     params, usable = {}, {}
     for word, node in page.section("params", keys.get("params")).items():
@@ -422,6 +462,7 @@ def load_yaml(text, name="Your strategy"):
             usable[word] = params[word] or [2]          # a stand-in, so that the rules can still be checked
     rules = {key: page.rule(key, keys[key], "condition" if key in RULES else "number", usable, fixed=key == "target_r")
              for key in (*RULES, "stop", "target", "target_r") if key in keys}
+    rules |= {f"manage {key}": page.step(f"manage {key}", node, usable) for key, node in steps.items()}
     require = page.rule("require", keys["require"], "condition", usable, fixed=True) if "require" in keys else None
     kronos = kronos_settings(page, keys.get("kronos"), rules, usable)
     if None not in rules.values():
@@ -438,9 +479,11 @@ def load_yaml(text, name="Your strategy"):
         timeframe = 60 * (page.number("timeframe", keys["timeframe"], 1, 1440, hint, whole=True) or 0)
     if all(params.values()) and page.few_enough(params):
         sets = allowed(page, params, defaults, require, rules.get("target_r"))
+        if sets and None not in rules.values() and "" not in choices.values():
+            check_plan(page, rules, choices, sets)
     page.finish()
-    return RuleStrategy(name=title, file=page.name, text=text, lines=page.lines, rules=rules, params=params, defaults=defaults,
-                        sets=sets, risk=risk, timeframe=timeframe, kronos=kronos)
+    return RuleStrategy(name=title, file=page.name, text=text, lines=page.lines, rules=rules, choices=choices, params=params,
+                        defaults=defaults, sets=sets, risk=risk, timeframe=timeframe, kronos=kronos)
 
 
 def kronos_settings(page, node, rules, params):
@@ -462,10 +505,11 @@ def kronos_settings(page, node, rules, params):
 
 def unused(page, params, rules):
     """Notes the parameters no rule uses: the whole grid would test the same strategy again and again."""
-    calls = [n.args for rule in rules.values() for n in walk(rule) if n.op == "call" and not isinstance(n.args[1], str)]
+    calls = [(n.args, i) for rule in rules.values() for n in walk(rule) if n.op == "call" for i in range(len(n.args) - 1)]
     for word in (word for word in params if word not in names(rules.values())):
-        meant = next((f"Write {f}({word}) instead of {f}({n})" for f, n in calls
-                      if f in word and min(params[word]) <= n <= max(params[word])), "Use it in a rule")
+        meant = next((f"Write {written(f, [*given[:i], word, *given[i + 1:]])} instead of {written(f, given)}"
+                      for (f, *given), i in calls if f in word and not isinstance(given[i], str)
+                      and min(params[word]) <= given[i] <= max(params[word])), "Use it in a rule")
         page.wrong(f"params {word}", f"No rule uses this. {meant}, or delete it.")
 
 
@@ -484,6 +528,21 @@ def allowed(page, params, defaults, require, target_r):
     if target_r and not np.all(Evaluator(None, column()).number(target_r, None) > 0):
         page.wrong("target_r", "The target must be more than 0 times the stop, for example 2.")
     return sets
+
+
+def check_plan(page, rules, choices, sets):
+    """Notes what is wrong below manage with any of the parameter sets."""
+    work = Evaluator(None, {word: np.array([one[word] for one in sets], float) for word in sets[0]})
+    values = lambda rule: np.broadcast_to(work.number(rule, None), len(sets)).tolist()
+    given = {key: [word] for key, word in choices.items()}
+    for key, rule in rules.items():
+        name = key.removeprefix("manage ")
+        if name in manage.DISTANCES:
+            given[name] = []
+        elif name != key:
+            given[name] = [*zip(*map(values, rule.args))] if rule.op == "hours" else values(rule)
+    for name, message in manage.problems(given):
+        page.wrong(f"manage {name}", message)
 
 
 # ---------- files ----------
@@ -594,11 +653,17 @@ def check_lookahead(strategy, bars, params, kronos=None):
 
 
 def first_difference(a, b, end):
-    """(name, bar) of the first of `end` bars where two runs disagree by more than rounding, None if they do not."""
-    for name in (field.name for field in fields(Signals)):
-        same = np.isclose(getattr(a, name)[:end], getattr(b, name)[:end], rtol=1e-9, atol=0, equal_nan=True)
-        if not same.all():
-            return name, int(np.argmin(same))
+    """(name, bar) of the first of `end` bars where two runs disagree by more than rounding, None if they do not. What a plan says
+    for all bars alike counts as said at the last of them."""
+    plan = lambda signals: vars(signals.plan or manage.Plan()).items()
+    a, b = (vars(signals) | {f"manage {name}": value for name, value in plan(signals)} for signals in (a, b))
+    for name in (name for name in a if name != "plan"):
+        if isinstance(a[name], np.ndarray) and isinstance(b[name], np.ndarray):
+            same = np.isclose(a[name][:end], b[name][:end], rtol=1e-9, atol=0, equal_nan=True)
+            if not same.all():
+                return name, int(np.argmin(same))
+        elif not np.array_equal(a[name], b[name]):
+            return name, end - 1
     return None
 
 

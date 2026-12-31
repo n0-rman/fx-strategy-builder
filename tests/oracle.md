@@ -1,6 +1,6 @@
 # Engine rules and hand-calculated trades
 
-The test oracle for `terminal/engine.py`. The numbers were worked out by hand from the rules below, before any engine code existed.
+The test oracle for `terminal/engine.py`, and at the end for `terminal/manage.py`. The numbers were worked out by hand from the rules below, before any engine code existed.
 Compare prices, money and R with a tolerance of 1e-6.
 Where `docs/architecture.md` says something else, it wins. That is so once: an undefined target there means no target, not no trade (rule 7).
 
@@ -1320,4 +1320,803 @@ spread                 50000 * 0.0004 = 20.00
 net                    75.00 - 20.00 = 55.00
 R                      55.00 / 100.00 = 0.55
 check                  50000 * (1.1000 - 1.0989) = 55.00
+```
+
+## Managing a trade
+
+What the key `manage` adds, worked out by `terminal/manage.py`. Fills, costs, nights and the order inside a bar stay those of the rules above, for
+every trade on its own. All rules here are **new**; without `manage` none of them applies.
+
+**16. When.** What the close of a bar shows is done at the next open. A stop that moves at a close counts from the next open on, so inside a bar
+the stop is the one of the close before. Ways out by time and `max_spread` look at the open itself, but only at its time and its spread, never at its price.
+
+**17. Which price.** Trailing, break-even and `add: loss` look at the price the trade could be closed at: the close for a long, close + spread for a
+short. A high or low moves nothing, because nobody knows whether it came before or after the stop was touched.
+
+**18. A stop that moves.** At every close from the entry bar on, the stop goes to the closest of three levels: where it is; the best close since the entry minus
+`trail` at this bar; and, once a close was `break_even` R ahead, the entry fill. So it never moves back, and with both keys the closer one counts.
+- A trailing distance that is unknown, zero or negative at a bar moves nothing there. A grid can switch trailing off with 0.
+- When the distance shrinks, the new stop can lie past the price. The trade then leaves at the next open if that is still past the stop, and like
+  every gap at the price of that open, not at the stop.
+- Break-even is the entry fill, so slippage, commission and funding are still lost there.
+- 1R, `stop` in the list of trades and the worst and best result in R stay those of the entry. The reason is `moved` when a stop that had moved is touched inside a
+  bar, and `gap` at an open, whether it had moved or not.
+
+**19. Ways out by time.** All fill at an open, with the reason `time`.
+- `max_bars: n`: the open n bars after the entry.
+- `exit_hours: [a, b]`: the first open from a o'clock on, on the clock of the file. If no bar opens between a and b, the first open after b: the
+  trade was meant to be gone by then. No entry fills at an open from a to b, because it would have to leave at once. With a > b the hours go over midnight.
+- `exit_friday: h`: the same, from h o'clock on Friday to the end of Saturday.
+
+**20. Which way out comes first.** At an open: past the stop, past the target, exit rule, time, signal for the other side. All but the target fill at the same price, so
+this only decides the word in the list.
+
+**21. Limits on entries.** They are looked at in this order, and the first one that forbids an entry is counted as the reason.
+- `wait_after_exit: n`: no entry fills in the n bars after an exit. An exit at an open belongs to the bar before it, so that open is the first of the n.
+- `wait_after_entry: n`: an entry fills n bars after the one before it, or later.
+- `once_per`: one entry per trading day, which runs from 17:00 to 17:00 New York, or per week of such days. The clock of the file does not matter:
+  the same trades must come out of two files that print the same moments differently.
+- `exit_hours`, `exit_friday`: see rule 19.
+- `max_spread`: the spread at the open (rule 2) may be exactly this wide. The test at twice the costs compares half of its doubled spread, or it
+  would trade other signals and not the same ones at a higher price.
+
+They also hold for added trades and for the entry of `opposite: reverse`, which then only closes.
+
+**22. Room.** Rule 6 for several trades. What counts are the trades that are open at the close of the signal and are not told to leave at that close by
+the exit rule or by time. If none is left, the signal is an ordinary entry. If one is left, it goes by rules 23 and 24. A trade that is stopped or
+reaches its target at the next open still counts as open.
+
+**23. A signal for the other side.** `ignore`: nothing. `close`: all open trades leave at the next open. `reverse`: the same, and the signal is traded at that open. `reduce`:
+the oldest open trade leaves. With `close` and `reduce` the signal is used up by that. If the exit rule fires at the same close, it goes first: the signal then finds no
+open trade and is an ordinary entry, whatever `opposite` says. Signals for both sides at one close mean nothing while a trade is open.
+
+**24. More than one trade.** All open trades are on one side. Each has the stop, target and size of its own signal bar and its own funding. `max_trades`
+is the most that are open at the same time.
+- `add: signal`: another signal for the same side.
+- `add: loss`: a close that is `add_step` or more worse than the fill of the last entry, with or without a signal. The last entry counts even if it
+  has been closed, otherwise a stopped trade would be replaced at once. An unknown step adds nothing.
+
+**25. Account and size.** The account before an entry is what the closed trades left plus the result of the open ones at that open, as in the equity curve
+(rule 11). The leverage limit holds for all open trades together: `size <= max_leverage * account / entry fill - units open`. If nothing is
+left of it, the signal is not traded.
+
+**26. After losses.** `after_loss: x` multiplies the risk of the next trade by x for each loss in a row, never by more than `after_loss_most`. Trades count in the order in
+which they were closed, the older first within a bar. Open ones do not count, however far they are behind, and a result of exactly zero is no loss. The
+leverage limit still holds. With size by volatility the size is multiplied.
+
+**27. Lost account.** While the account of rule 25 is zero or less, nothing is opened. Open trades go on to their own stop, as a single one does under
+rule 13, so a loss can be larger than the account. If all trades are closed and it is still zero or less, the run is over.
+
+`Manage` stands for the lines below that key. Distances are the same on every bar.
+
+### 20a. The stop follows the best close
+
+Manage: {trail: 0.0015}.
+
+Bar 2 closes at 1.1030, so the stop goes to 1.1015. Its high of 1.1036 would have moved it to 1.1021, where bar 3 would have hit it. The lower close of bar 3 does not move it back.
+
+| bar | time | open | high | low | close | signal at the close | equity |
+|---|---|---|---|---|---|---|---|
+| 0 | Tue 2026-12-08 10:00 | 1.0990 | 1.1002 | 1.0988 | 1.1000 | enter long | 10000.00 |
+| 1 | Tue 2026-12-08 10:30 | 1.1000 | 1.1012 | 1.0992 | 1.1010 | | 10045.00 |
+| 2 | Tue 2026-12-08 11:00 | 1.1010 | 1.1036 | 1.1004 | 1.1030 | | 10145.00 |
+| 3 | Tue 2026-12-08 11:30 | 1.1030 | 1.1034 | 1.1018 | 1.1020 | | 10095.00 |
+| 4 | Tue 2026-12-08 12:00 | 1.1020 | 1.1024 | 1.1012 | 1.1022 | | 10070.00 |
+
+```
+entry bar 1, long      1.1000 + 0.0001 = 1.1001
+stop                   1.1001 - 0.0020 = 1.0981
+target                 1.1001 + 2 * 0.0020 = 1.1041
+exit bar 4, moved stop  1.1030 - 0.0015 = 1.1015
+size                   10000 * 0.01 / 0.0020 = 50000
+1R                     50000 * 0.0020 = 100.00
+gross                  50000 * (1.1015 - 1.1000) = 75.00
+spread                 50000 * 0.0001 = 5.00
+net                    75.00 - 5.00 = 70.00
+R                      70.00 / 100.00 = 0.70
+check                  50000 * (1.1015 - 1.1001) = 70.00
+```
+
+### 20b. The stop of a short follows the ask
+
+Manage: {trail: 0.0015}.
+
+The closes in the file are bids. The short could be bought back at 1.0976 at the close of bar 2, so its stop goes to 1.0991, and the ask of bar 3 touches it.
+
+| bar | time | open | high | low | close | signal at the close | equity |
+|---|---|---|---|---|---|---|---|
+| 0 | Tue 2026-12-08 10:00 | 1.1010 | 1.1012 | 1.0998 | 1.1000 | enter short | 10000.00 |
+| 1 | Tue 2026-12-08 10:30 | 1.1000 | 1.1006 | 1.0988 | 1.0990 | | 10045.00 |
+| 2 | Tue 2026-12-08 11:00 | 1.0990 | 1.0996 | 1.0972 | 1.0975 | | 10120.00 |
+| 3 | Tue 2026-12-08 11:30 | 1.0975 | 1.0990 | 1.0970 | 1.0985 | | 10045.00 |
+
+```
+entry bar 1, short     1.1000 = 1.1000
+stop                   1.1000 + 0.0020 = 1.1020
+target                 1.1000 - 2 * 0.0020 = 1.0960
+exit bar 3, moved stop  1.0975 + 0.0001 + 0.0015 = 1.0991
+size                   10000 * 0.01 / 0.0020 = 50000
+1R                     50000 * 0.0020 = 100.00
+gross                  50000 * (1.1000 - (1.0991 - 0.0001)) = 50.00
+spread                 50000 * 0.0001 = 5.00
+net                    50.00 - 5.00 = 45.00
+R                      45.00 / 100.00 = 0.45
+check                  50000 * (1.1000 - 1.0991) = 45.00
+```
+
+### 21a. Break-even
+
+Manage: {break_even: 1}.
+
+1 R ahead is 1.1001 + 0.0020 = 1.1021. Bar 1 only gets there with its high, so the low of bar 2, below the entry, closes nothing. Bar 2 closes there exactly.
+
+| bar | time | open | high | low | close | signal at the close | equity |
+|---|---|---|---|---|---|---|---|
+| 0 | Tue 2026-12-08 10:00 | 1.0990 | 1.1002 | 1.0988 | 1.1000 | enter long | 10000.00 |
+| 1 | Tue 2026-12-08 10:30 | 1.1000 | 1.1024 | 1.0994 | 1.1020 | | 10095.00 |
+| 2 | Tue 2026-12-08 11:00 | 1.1020 | 1.1028 | 1.0998 | 1.1021 | | 10100.00 |
+| 3 | Tue 2026-12-08 11:30 | 1.1021 | 1.1025 | 1.1003 | 1.1010 | | 10045.00 |
+| 4 | Tue 2026-12-08 12:00 | 1.1010 | 1.1012 | 1.1000 | 1.1008 | | 10000.00 |
+
+```
+entry bar 1, long      1.1000 + 0.0001 = 1.1001
+stop                   1.1001 - 0.0020 = 1.0981
+target                 1.1001 + 2 * 0.0020 = 1.1041
+exit bar 4, moved stop  1.1001 = 1.1001
+size                   10000 * 0.01 / 0.0020 = 50000
+1R                     50000 * 0.0020 = 100.00
+gross                  50000 * (1.1001 - 1.1000) = 5.00
+spread                 50000 * 0.0001 = 5.00
+net                    5.00 - 5.00 = 0.00
+R                      0.00 / 100.00 = 0.00
+check                  50000 * (1.1001 - 1.1001) = 0.00
+```
+
+### 21b. Break-even and trailing together
+
+Manage: {trail: 0.0030, break_even: 1}.
+
+At the close of bar 1 trailing asks for 1.0991 and break-even for 1.1001: the closer one counts. At the close of bar 2 trailing asks for 1.1006 and is the closer one.
+
+| bar | time | open | high | low | close | signal at the close | equity |
+|---|---|---|---|---|---|---|---|
+| 0 | Tue 2026-12-08 10:00 | 1.0990 | 1.1002 | 1.0988 | 1.1000 | enter long | 10000.00 |
+| 1 | Tue 2026-12-08 10:30 | 1.1000 | 1.1026 | 1.0994 | 1.1021 | | 10100.00 |
+| 2 | Tue 2026-12-08 11:00 | 1.1021 | 1.1038 | 1.1002 | 1.1036 | | 10175.00 |
+| 3 | Tue 2026-12-08 11:30 | 1.1036 | 1.1037 | 1.1005 | 1.1010 | | 10025.00 |
+
+```
+entry bar 1, long      1.1000 + 0.0001 = 1.1001
+stop                   1.1001 - 0.0020 = 1.0981
+target                 1.1001 + 2 * 0.0020 = 1.1041
+exit bar 3, moved stop  1.1036 - 0.0030 = 1.1006
+size                   10000 * 0.01 / 0.0020 = 50000
+1R                     50000 * 0.0020 = 100.00
+gross                  50000 * (1.1006 - 1.1000) = 30.00
+spread                 50000 * 0.0001 = 5.00
+net                    30.00 - 5.00 = 25.00
+R                      25.00 / 100.00 = 0.25
+check                  50000 * (1.1006 - 1.1001) = 25.00
+```
+
+### 22. Out after two bars
+
+Manage: {max_bars: 2}.
+
+| bar | time | open | high | low | close | signal at the close | equity |
+|---|---|---|---|---|---|---|---|
+| 0 | Tue 2026-12-08 10:00 | 1.0990 | 1.1002 | 1.0988 | 1.1000 | enter long | 10000.00 |
+| 1 | Tue 2026-12-08 10:30 | 1.1000 | 1.1012 | 1.0992 | 1.1010 | | 10045.00 |
+| 2 | Tue 2026-12-08 11:00 | 1.1010 | 1.1018 | 1.1004 | 1.1015 | | 10070.00 |
+| 3 | Tue 2026-12-08 11:30 | 1.1016 | 1.1030 | 1.1010 | 1.1025 | | 10075.00 |
+
+```
+entry bar 1, long      1.1000 + 0.0001 = 1.1001
+stop                   1.1001 - 0.0020 = 1.0981
+target                 1.1001 + 2 * 0.0020 = 1.1041
+exit bar 3, time       1.1016 = 1.1016
+size                   10000 * 0.01 / 0.0020 = 50000
+1R                     50000 * 0.0020 = 100.00
+gross                  50000 * (1.1016 - 1.1000) = 80.00
+spread                 50000 * 0.0001 = 5.00
+net                    80.00 - 5.00 = 75.00
+R                      75.00 / 100.00 = 0.75
+check                  50000 * (1.1016 - 1.1001) = 75.00
+```
+
+### 23a. Out at an hour
+
+Manage: {exit_hours: [12, 14]}.
+
+The signal at the close of bar 2 has room, because the trade leaves at that open, but it would enter at 12:00 and have to leave at once. Skipped: 1 in the hours when trades are closed.
+
+| bar | time | open | high | low | close | signal at the close | equity |
+|---|---|---|---|---|---|---|---|
+| 0 | Tue 2026-12-08 10:30 | 1.0990 | 1.1002 | 1.0988 | 1.1000 | enter long | 10000.00 |
+| 1 | Tue 2026-12-08 11:00 | 1.1000 | 1.1012 | 1.0992 | 1.1010 | | 10045.00 |
+| 2 | Tue 2026-12-08 11:30 | 1.1010 | 1.1018 | 1.1004 | 1.1015 | enter long | 10070.00 |
+| 3 | Tue 2026-12-08 12:00 | 1.1016 | 1.1030 | 1.1010 | 1.1025 | | 10075.00 |
+
+```
+entry bar 1, long      1.1000 + 0.0001 = 1.1001
+stop                   1.1001 - 0.0020 = 1.0981
+target                 1.1001 + 2 * 0.0020 = 1.1041
+exit bar 3, time       1.1016 = 1.1016
+size                   10000 * 0.01 / 0.0020 = 50000
+1R                     50000 * 0.0020 = 100.00
+gross                  50000 * (1.1016 - 1.1000) = 80.00
+spread                 50000 * 0.0001 = 5.00
+net                    80.00 - 5.00 = 75.00
+R                      75.00 / 100.00 = 0.75
+check                  50000 * (1.1016 - 1.1001) = 75.00
+```
+
+### 23b. No bar opens in these hours
+
+Settings: bars of 240 minutes.
+Manage: {exit_hours: [21, 23]}.
+
+The bars open at 20:00 and at midnight. The trade leaves at midnight, the first open after 21:00, and not a day later or never.
+
+| bar | time | open | high | low | close | signal at the close | equity |
+|---|---|---|---|---|---|---|---|
+| 0 | Tue 2026-12-08 12:00 | 1.0990 | 1.1002 | 1.0988 | 1.1000 | enter long | 10000.00 |
+| 1 | Tue 2026-12-08 16:00 | 1.1000 | 1.1012 | 1.0992 | 1.1010 | | 10045.00 |
+| 2 | Tue 2026-12-08 20:00 | 1.1010 | 1.1018 | 1.1004 | 1.1015 | | 10070.00 |
+| 3 | Wed 2026-12-09 00:00 | 1.1016 | 1.1030 | 1.1010 | 1.1025 | | 10075.00 |
+
+```
+entry bar 1, long      1.1000 + 0.0001 = 1.1001
+stop                   1.1001 - 0.0020 = 1.0981
+target                 1.1001 + 2 * 0.0020 = 1.1041
+exit bar 3, time       1.1016 = 1.1016
+size                   10000 * 0.01 / 0.0020 = 50000
+1R                     50000 * 0.0020 = 100.00
+gross                  50000 * (1.1016 - 1.1000) = 80.00
+spread                 50000 * 0.0001 = 5.00
+net                    80.00 - 5.00 = 75.00
+R                      75.00 / 100.00 = 0.75
+check                  50000 * (1.1016 - 1.1001) = 75.00
+```
+
+### 24. Flat over the weekend
+
+Manage: {exit_friday: 20}.
+
+Out at 20:00 on Friday. The signal of bar 2 would enter at 21:30 on Friday, that of bar 3 enters on Sunday. Skipped: 1 in the hours when trades are closed.
+
+| bar | time | open | high | low | close | signal at the close | equity |
+|---|---|---|---|---|---|---|---|
+| 0 | Fri 2026-12-04 19:00 | 1.0990 | 1.1002 | 1.0988 | 1.1000 | enter long | 10000.00 |
+| 1 | Fri 2026-12-04 19:30 | 1.1000 | 1.1012 | 1.0992 | 1.1010 | | 10045.00 |
+| 2 | Fri 2026-12-04 20:00 | 1.1012 | 1.1018 | 1.1004 | 1.1015 | enter long | 10055.00 |
+| 3 | Fri 2026-12-04 21:30 | 1.1015 | 1.1020 | 1.1010 | 1.1018 | enter long | 10055.00 |
+| 4 | Sun 2026-12-06 22:00 | 1.1019 | 1.1033 | 1.1012 | 1.1030 | | 10105.275 |
+
+```
+entry bar 1, long      1.1000 + 0.0001 = 1.1001
+stop                   1.1001 - 0.0020 = 1.0981
+target                 1.1001 + 2 * 0.0020 = 1.1041
+exit bar 2, time       1.1012 = 1.1012
+size                   10000 * 0.01 / 0.0020 = 50000
+1R                     50000 * 0.0020 = 100.00
+gross                  50000 * (1.1012 - 1.1000) = 60.00
+spread                 50000 * 0.0001 = 5.00
+net                    60.00 - 5.00 = 55.00
+R                      55.00 / 100.00 = 0.55
+check                  50000 * (1.1012 - 1.1001) = 55.00
+```
+
+```
+entry bar 4, long      1.1019 + 0.0001 = 1.1020
+stop                   1.1020 - 0.0020 = 1.1000
+target                 1.1020 + 2 * 0.0020 = 1.1060
+exit bar 4, end of data  1.1030 = 1.1030
+size                   (10000 + 55) * 0.01 / 0.0020 = 50275
+1R                     50275 * 0.0020 = 100.55
+gross                  50275 * (1.1030 - 1.1019) = 55.3025
+spread                 50275 * 0.0001 = 5.0275
+net                    55.3025 - 5.0275 = 50.275
+R                      50.275 / 100.55 = 0.50
+check                  50275 * (1.1030 - 1.1020) = 50.275
+```
+
+### 25. No entry at a wide spread
+
+Manage: {max_spread: 2}.
+
+An open uses the wider of its two bars: 30 points at the opens of bars 1 and 2, 20 points at that of bar 3, which is exactly 2 pips. Skipped: 2 spread wider than max_spread.
+
+| bar | time | open | high | low | close | spread | signal at the close | equity |
+|---|---|---|---|---|---|---|---|---|
+| 0 | Tue 2026-12-08 21:30 | 1.0990 | 1.1002 | 1.0988 | 1.1000 | 10 | enter long | 10000.00 |
+| 1 | Tue 2026-12-08 22:00 | 1.1000 | 1.1006 | 1.0994 | 1.1002 | 30 | enter long | 10000.00 |
+| 2 | Tue 2026-12-08 22:30 | 1.1002 | 1.1008 | 1.0996 | 1.1000 | 20 | enter long | 10000.00 |
+| 3 | Tue 2026-12-08 23:00 | 1.1000 | 1.1012 | 1.0992 | 1.1010 | 10 | | 10040.00 |
+| 4 | Tue 2026-12-08 23:30 | 1.1010 | 1.1016 | 1.1005 | 1.1012 | 10 | | 10050.00 |
+
+```
+entry bar 3, long      1.1000 + 0.0002 = 1.1002
+stop                   1.1002 - 0.0020 = 1.0982
+target                 1.1002 + 2 * 0.0020 = 1.1042
+exit bar 4, end of data  1.1012 = 1.1012
+size                   10000 * 0.01 / 0.0020 = 50000
+1R                     50000 * 0.0020 = 100.00
+gross                  50000 * (1.1012 - 1.1000) = 60.00
+spread                 50000 * 0.0002 = 10.00
+net                    60.00 - 10.00 = 50.00
+R                      50.00 / 100.00 = 0.50
+check                  50000 * (1.1012 - 1.1002) = 50.00
+```
+
+### 26. Two bars of rest after an exit
+
+Manage: {wait_after_exit: 2}.
+
+Stopped in bar 2, so nothing enters in bars 3 and 4. Skipped: 2 waiting after an exit.
+
+| bar | time | open | high | low | close | signal at the close | equity |
+|---|---|---|---|---|---|---|---|
+| 0 | Tue 2026-12-08 10:00 | 1.0990 | 1.1002 | 1.0988 | 1.1000 | enter long | 10000.00 |
+| 1 | Tue 2026-12-08 10:30 | 1.1000 | 1.1012 | 1.0992 | 1.0995 | | 9970.00 |
+| 2 | Tue 2026-12-08 11:00 | 1.0995 | 1.0998 | 1.0975 | 1.0988 | enter long | 9900.00 |
+| 3 | Tue 2026-12-08 11:30 | 1.0988 | 1.0994 | 1.0984 | 1.0990 | enter long | 9900.00 |
+| 4 | Tue 2026-12-08 12:00 | 1.0990 | 1.0995 | 1.0986 | 1.0990 | enter long | 9900.00 |
+| 5 | Tue 2026-12-08 12:30 | 1.0990 | 1.1002 | 1.0984 | 1.1000 | | 9944.55 |
+| 6 | Tue 2026-12-08 13:00 | 1.1000 | 1.1035 | 1.0996 | 1.1030 | | 10098.00 |
+
+```
+entry bar 1, long      1.1000 + 0.0001 = 1.1001
+stop                   1.1001 - 0.0020 = 1.0981
+target                 1.1001 + 2 * 0.0020 = 1.1041
+exit bar 2, stop       1.0981 = 1.0981
+size                   10000 * 0.01 / 0.0020 = 50000
+1R                     50000 * 0.0020 = 100.00
+gross                  50000 * (1.0981 - 1.1000) = -95.00
+spread                 50000 * 0.0001 = 5.00
+net                    -95.00 - 5.00 = -100.00
+R                      -100.00 / 100.00 = -1.00
+check                  50000 * (1.0981 - 1.1001) = -100.00
+```
+
+```
+entry bar 5, long      1.0990 + 0.0001 = 1.0991
+stop                   1.0991 - 0.0020 = 1.0971
+target                 1.0991 + 2 * 0.0020 = 1.1031
+exit bar 6, target     1.1031 = 1.1031
+size                   (10000 - 100) * 0.01 / 0.0020 = 49500
+1R                     49500 * 0.0020 = 99.00
+gross                  49500 * (1.1031 - 1.0990) = 202.95
+spread                 49500 * 0.0001 = 4.95
+net                    202.95 - 4.95 = 198.00
+R                      198.00 / 99.00 = 2.00
+check                  49500 * (1.1031 - 1.0991) = 198.00
+```
+
+### 27. Three bars from one entry to the next
+
+Manage: {wait_after_entry: 3}.
+
+Entered in bar 1, so the next entry is in bar 4 at the earliest, although the first trade is over at the open of bar 2. Skipped: 2 waiting after an entry.
+
+| bar | time | open | high | low | close | signal at the close | equity |
+|---|---|---|---|---|---|---|---|
+| 0 | Tue 2026-12-08 10:00 | 1.0990 | 1.1002 | 1.0988 | 1.1000 | enter long | 10000.00 |
+| 1 | Tue 2026-12-08 10:30 | 1.1000 | 1.1012 | 1.0992 | 1.1010 | enter long + exit long | 10045.00 |
+| 2 | Tue 2026-12-08 11:00 | 1.1012 | 1.1018 | 1.1004 | 1.1015 | enter long | 10055.00 |
+| 3 | Tue 2026-12-08 11:30 | 1.1015 | 1.1020 | 1.1010 | 1.1018 | enter long | 10055.00 |
+| 4 | Tue 2026-12-08 12:00 | 1.1019 | 1.1033 | 1.1012 | 1.1030 | | 10105.275 |
+
+```
+entry bar 1, long      1.1000 + 0.0001 = 1.1001
+stop                   1.1001 - 0.0020 = 1.0981
+target                 1.1001 + 2 * 0.0020 = 1.1041
+exit bar 2, signal     1.1012 = 1.1012
+size                   10000 * 0.01 / 0.0020 = 50000
+1R                     50000 * 0.0020 = 100.00
+gross                  50000 * (1.1012 - 1.1000) = 60.00
+spread                 50000 * 0.0001 = 5.00
+net                    60.00 - 5.00 = 55.00
+R                      55.00 / 100.00 = 0.55
+check                  50000 * (1.1012 - 1.1001) = 55.00
+```
+
+```
+entry bar 4, long      1.1019 + 0.0001 = 1.1020
+stop                   1.1020 - 0.0020 = 1.1000
+target                 1.1020 + 2 * 0.0020 = 1.1060
+exit bar 4, end of data  1.1030 = 1.1030
+size                   (10000 + 55) * 0.01 / 0.0020 = 50275
+1R                     50275 * 0.0020 = 100.55
+gross                  50275 * (1.1030 - 1.1019) = 55.3025
+spread                 50275 * 0.0001 = 5.0275
+net                    55.3025 - 5.0275 = 50.275
+R                      50.275 / 100.55 = 0.50
+check                  50275 * (1.1030 - 1.1020) = 50.275
+```
+
+### 28. One entry a day
+
+Manage: {once_per: day}.
+
+The trading day ends at 22:00 UTC, 17:00 in New York, and not at midnight. So the signal of bar 1 is not traded and that of bar 2 is. Skipped: 1 already an entry this day.
+
+| bar | time | open | high | low | close | signal at the close | equity |
+|---|---|---|---|---|---|---|---|
+| 0 | Tue 2026-12-08 20:30 | 1.0990 | 1.1002 | 1.0988 | 1.1000 | enter long | 10000.00 |
+| 1 | Tue 2026-12-08 21:00 | 1.1000 | 1.1004 | 1.0975 | 1.0988 | enter long | 9900.00 |
+| 2 | Tue 2026-12-08 21:30 | 1.0988 | 1.0994 | 1.0984 | 1.0990 | enter long | 9900.00 |
+| 3 | Tue 2026-12-08 22:00 | 1.0990 | 1.1002 | 1.0984 | 1.1000 | | 9944.55 |
+| 4 | Tue 2026-12-08 22:30 | 1.1000 | 1.1035 | 1.0996 | 1.1030 | | 10098.00 |
+
+```
+entry bar 1, long      1.1000 + 0.0001 = 1.1001
+stop                   1.1001 - 0.0020 = 1.0981
+target                 1.1001 + 2 * 0.0020 = 1.1041
+exit bar 1, stop       1.0981 = 1.0981
+size                   10000 * 0.01 / 0.0020 = 50000
+1R                     50000 * 0.0020 = 100.00
+gross                  50000 * (1.0981 - 1.1000) = -95.00
+spread                 50000 * 0.0001 = 5.00
+net                    -95.00 - 5.00 = -100.00
+R                      -100.00 / 100.00 = -1.00
+check                  50000 * (1.0981 - 1.1001) = -100.00
+```
+
+```
+entry bar 3, long      1.0990 + 0.0001 = 1.0991
+stop                   1.0991 - 0.0020 = 1.0971
+target                 1.0991 + 2 * 0.0020 = 1.1031
+exit bar 4, target     1.1031 = 1.1031
+size                   (10000 - 100) * 0.01 / 0.0020 = 49500
+1R                     49500 * 0.0020 = 99.00
+gross                  49500 * (1.1031 - 1.0990) = 202.95
+spread                 49500 * 0.0001 = 4.95
+net                    202.95 - 4.95 = 198.00
+R                      198.00 / 99.00 = 2.00
+check                  49500 * (1.1031 - 1.0991) = 198.00
+```
+
+### 29a. A signal for the other side closes
+
+Manage: {opposite: close}.
+
+The short signal is used up by closing the long. Without this key it would be dropped and the long would stay.
+
+| bar | time | open | high | low | close | signal at the close | equity |
+|---|---|---|---|---|---|---|---|
+| 0 | Tue 2026-12-08 10:00 | 1.0990 | 1.1002 | 1.0988 | 1.1000 | enter long | 10000.00 |
+| 1 | Tue 2026-12-08 10:30 | 1.1000 | 1.1012 | 1.0992 | 1.1010 | enter short | 10045.00 |
+| 2 | Tue 2026-12-08 11:00 | 1.1012 | 1.1016 | 1.1000 | 1.1005 | | 10055.00 |
+| 3 | Tue 2026-12-08 11:30 | 1.1005 | 1.1008 | 1.0996 | 1.0999 | | 10055.00 |
+
+```
+entry bar 1, long      1.1000 + 0.0001 = 1.1001
+stop                   1.1001 - 0.0020 = 1.0981
+target                 1.1001 + 2 * 0.0020 = 1.1041
+exit bar 2, opposite   1.1012 = 1.1012
+size                   10000 * 0.01 / 0.0020 = 50000
+1R                     50000 * 0.0020 = 100.00
+gross                  50000 * (1.1012 - 1.1000) = 60.00
+spread                 50000 * 0.0001 = 5.00
+net                    60.00 - 5.00 = 55.00
+R                      55.00 / 100.00 = 0.55
+check                  50000 * (1.1012 - 1.1001) = 55.00
+```
+
+### 29b. A signal for the other side turns the trade round
+
+Manage: {opposite: reverse}.
+
+The short enters at the open at which the long leaves and is sized from the new balance.
+
+| bar | time | open | high | low | close | signal at the close | equity |
+|---|---|---|---|---|---|---|---|
+| 0 | Tue 2026-12-08 10:00 | 1.0990 | 1.1002 | 1.0988 | 1.1000 | enter long | 10000.00 |
+| 1 | Tue 2026-12-08 10:30 | 1.1000 | 1.1012 | 1.0992 | 1.1010 | enter short | 10045.00 |
+| 2 | Tue 2026-12-08 11:00 | 1.1012 | 1.1016 | 1.1000 | 1.1005 | | 10085.165 |
+| 3 | Tue 2026-12-08 11:30 | 1.1005 | 1.1008 | 1.0996 | 1.0999 | | 10115.33 |
+
+```
+entry bar 1, long      1.1000 + 0.0001 = 1.1001
+stop                   1.1001 - 0.0020 = 1.0981
+target                 1.1001 + 2 * 0.0020 = 1.1041
+exit bar 2, opposite   1.1012 = 1.1012
+size                   10000 * 0.01 / 0.0020 = 50000
+1R                     50000 * 0.0020 = 100.00
+gross                  50000 * (1.1012 - 1.1000) = 60.00
+spread                 50000 * 0.0001 = 5.00
+net                    60.00 - 5.00 = 55.00
+R                      55.00 / 100.00 = 0.55
+check                  50000 * (1.1012 - 1.1001) = 55.00
+```
+
+```
+entry bar 2, short     1.1012 = 1.1012
+stop                   1.1012 + 0.0020 = 1.1032
+target                 1.1012 - 2 * 0.0020 = 1.0972
+exit bar 3, end of data  1.0999 + 0.0001 = 1.1000
+size                   (10000 + 55) * 0.01 / 0.0020 = 50275
+1R                     50275 * 0.0020 = 100.55
+gross                  50275 * (1.1012 - 1.0999) = 65.3575
+spread                 50275 * 0.0001 = 5.0275
+net                    65.3575 - 5.0275 = 60.33
+R                      60.33 / 100.55 = 0.60
+check                  50275 * (1.1012 - 1.1000) = 60.33
+```
+
+### 29c. The exit rule fires at the same close
+
+Manage: {opposite: close}.
+
+The exit rule goes first. The short signal then finds no open trade and is an ordinary entry, as it is without `manage`.
+
+| bar | time | open | high | low | close | signal at the close | equity |
+|---|---|---|---|---|---|---|---|
+| 0 | Tue 2026-12-08 10:00 | 1.0990 | 1.1002 | 1.0988 | 1.1000 | enter long | 10000.00 |
+| 1 | Tue 2026-12-08 10:30 | 1.1000 | 1.1012 | 1.0992 | 1.1010 | enter short + exit long | 10045.00 |
+| 2 | Tue 2026-12-08 11:00 | 1.1012 | 1.1016 | 1.1000 | 1.1005 | | 10085.165 |
+| 3 | Tue 2026-12-08 11:30 | 1.1005 | 1.1008 | 1.0996 | 1.0999 | | 10115.33 |
+
+```
+entry bar 1, long      1.1000 + 0.0001 = 1.1001
+stop                   1.1001 - 0.0020 = 1.0981
+target                 1.1001 + 2 * 0.0020 = 1.1041
+exit bar 2, signal     1.1012 = 1.1012
+size                   10000 * 0.01 / 0.0020 = 50000
+1R                     50000 * 0.0020 = 100.00
+gross                  50000 * (1.1012 - 1.1000) = 60.00
+spread                 50000 * 0.0001 = 5.00
+net                    60.00 - 5.00 = 55.00
+R                      55.00 / 100.00 = 0.55
+check                  50000 * (1.1012 - 1.1001) = 55.00
+```
+
+```
+entry bar 2, short     1.1012 = 1.1012
+stop                   1.1012 + 0.0020 = 1.1032
+target                 1.1012 - 2 * 0.0020 = 1.0972
+exit bar 3, end of data  1.0999 + 0.0001 = 1.1000
+size                   (10000 + 55) * 0.01 / 0.0020 = 50275
+1R                     50275 * 0.0020 = 100.55
+gross                  50275 * (1.1012 - 1.0999) = 65.3575
+spread                 50275 * 0.0001 = 5.0275
+net                    65.3575 - 5.0275 = 60.33
+R                      60.33 / 100.55 = 0.60
+check                  50275 * (1.1012 - 1.1000) = 60.33
+```
+
+### 30a. A second trade at a second signal
+
+Manage: {add: signal, max_trades: 2}.
+
+At the open of bar 2 the first trade is 100.00 ahead, so the second is sized from 10100. Bar 2 signals again, but two trades are open. Each leaves at its own levels: the first at its target in bar 3, the second at its stop in bar 4.
+
+| bar | time | open | high | low | close | signal at the close | equity |
+|---|---|---|---|---|---|---|---|
+| 0 | Tue 2026-12-08 10:00 | 1.0990 | 1.1002 | 1.0988 | 1.1000 | enter long | 10000.00 |
+| 1 | Tue 2026-12-08 10:30 | 1.1000 | 1.1022 | 1.0992 | 1.1020 | enter long | 10095.00 |
+| 2 | Tue 2026-12-08 11:00 | 1.1021 | 1.1030 | 1.1015 | 1.1026 | enter long | 10145.20 |
+| 3 | Tue 2026-12-08 11:30 | 1.1026 | 1.1042 | 1.1020 | 1.1040 | | 10290.90 |
+| 4 | Tue 2026-12-08 12:00 | 1.1040 | 1.1044 | 1.1001 | 1.1010 | | 10099.00 |
+
+```
+entry bar 1, long      1.1000 + 0.0001 = 1.1001
+stop                   1.1001 - 0.0020 = 1.0981
+target                 1.1001 + 2 * 0.0020 = 1.1041
+exit bar 3, target     1.1041 = 1.1041
+size                   10000 * 0.01 / 0.0020 = 50000
+1R                     50000 * 0.0020 = 100.00
+gross                  50000 * (1.1041 - 1.1000) = 205.00
+spread                 50000 * 0.0001 = 5.00
+net                    205.00 - 5.00 = 200.00
+R                      200.00 / 100.00 = 2.00
+check                  50000 * (1.1041 - 1.1001) = 200.00
+```
+
+```
+entry bar 2, long      1.1021 + 0.0001 = 1.1022
+stop                   1.1022 - 0.0020 = 1.1002
+target                 1.1022 + 2 * 0.0020 = 1.1062
+exit bar 4, stop       1.1002 = 1.1002
+size                   (10000 + 50000 * (1.1021 - 1.1001)) * 0.01 / 0.0020 = 50500
+1R                     50500 * 0.0020 = 101.00
+gross                  50500 * (1.1002 - 1.1021) = -95.95
+spread                 50500 * 0.0001 = 5.05
+net                    -95.95 - 5.05 = -101.00
+R                      -101.00 / 101.00 = -1.00
+check                  50500 * (1.1002 - 1.1022) = -101.00
+```
+
+### 30b. A second trade after a loss
+
+Manage: {add: loss, add_step: 0.0010, max_trades: 3}.
+
+The step from the entry is 1.1001 - 0.0010 = 1.0991. Bar 1 closes one pip above it, bar 2 exactly there. No signal is needed.
+
+| bar | time | open | high | low | close | signal at the close | equity |
+|---|---|---|---|---|---|---|---|
+| 0 | Tue 2026-12-08 10:00 | 1.0990 | 1.1002 | 1.0988 | 1.1000 | enter long | 10000.00 |
+| 1 | Tue 2026-12-08 10:30 | 1.1000 | 1.1004 | 1.0990 | 1.0992 | | 9955.00 |
+| 2 | Tue 2026-12-08 11:00 | 1.0992 | 1.0996 | 1.0987 | 1.0991 | | 9950.00 |
+| 3 | Tue 2026-12-08 11:30 | 1.0991 | 1.1003 | 1.0988 | 1.1000 | | 10034.80 |
+| 4 | Tue 2026-12-08 12:00 | 1.1000 | 1.1042 | 1.0998 | 1.1040 | | 10399.00 |
+
+```
+entry bar 1, long      1.1000 + 0.0001 = 1.1001
+stop                   1.1001 - 0.0020 = 1.0981
+target                 1.1001 + 2 * 0.0020 = 1.1041
+exit bar 4, target     1.1041 = 1.1041
+size                   10000 * 0.01 / 0.0020 = 50000
+1R                     50000 * 0.0020 = 100.00
+gross                  50000 * (1.1041 - 1.1000) = 205.00
+spread                 50000 * 0.0001 = 5.00
+net                    205.00 - 5.00 = 200.00
+R                      200.00 / 100.00 = 2.00
+check                  50000 * (1.1041 - 1.1001) = 200.00
+```
+
+```
+entry bar 3, long      1.0991 + 0.0001 = 1.0992
+stop                   1.0992 - 0.0020 = 1.0972
+target                 1.0992 + 2 * 0.0020 = 1.1032
+exit bar 4, target     1.1032 = 1.1032
+size                   (10000 + 50000 * (1.0991 - 1.1001)) * 0.01 / 0.0020 = 49750
+1R                     49750 * 0.0020 = 99.50
+gross                  49750 * (1.1032 - 1.0991) = 203.975
+spread                 49750 * 0.0001 = 4.975
+net                    203.975 - 4.975 = 199.00
+R                      199.00 / 99.50 = 2.00
+check                  49750 * (1.1032 - 1.0992) = 199.00
+```
+
+### 30c. A signal for the other side closes the oldest trade
+
+Manage: {opposite: reduce, add: signal, max_trades: 2}.
+
+| bar | time | open | high | low | close | signal at the close | equity |
+|---|---|---|---|---|---|---|---|
+| 0 | Tue 2026-12-08 10:00 | 1.0990 | 1.1002 | 1.0988 | 1.1000 | enter long | 10000.00 |
+| 1 | Tue 2026-12-08 10:30 | 1.1000 | 1.1022 | 1.0992 | 1.1020 | enter long | 10095.00 |
+| 2 | Tue 2026-12-08 11:00 | 1.1021 | 1.1030 | 1.1015 | 1.1026 | enter short | 10145.20 |
+| 3 | Tue 2026-12-08 11:30 | 1.1026 | 1.1034 | 1.1020 | 1.1030 | | 10165.40 |
+| 4 | Tue 2026-12-08 12:00 | 1.1030 | 1.1036 | 1.1024 | 1.1032 | | 10175.50 |
+
+```
+entry bar 1, long      1.1000 + 0.0001 = 1.1001
+stop                   1.1001 - 0.0020 = 1.0981
+target                 1.1001 + 2 * 0.0020 = 1.1041
+exit bar 3, opposite   1.1026 = 1.1026
+size                   10000 * 0.01 / 0.0020 = 50000
+1R                     50000 * 0.0020 = 100.00
+gross                  50000 * (1.1026 - 1.1000) = 130.00
+spread                 50000 * 0.0001 = 5.00
+net                    130.00 - 5.00 = 125.00
+R                      125.00 / 100.00 = 1.25
+check                  50000 * (1.1026 - 1.1001) = 125.00
+```
+
+```
+entry bar 2, long      1.1021 + 0.0001 = 1.1022
+stop                   1.1022 - 0.0020 = 1.1002
+target                 1.1022 + 2 * 0.0020 = 1.1062
+exit bar 4, end of data  1.1032 = 1.1032
+size                   (10000 + 50000 * (1.1021 - 1.1001)) * 0.01 / 0.0020 = 50500
+1R                     50500 * 0.0020 = 101.00
+gross                  50500 * (1.1032 - 1.1021) = 55.55
+spread                 50500 * 0.0001 = 5.05
+net                    55.55 - 5.05 = 50.50
+R                      50.50 / 101.00 = 0.50
+check                  50500 * (1.1032 - 1.1022) = 50.50
+```
+
+### 31. More risk after each loss
+
+Manage: {after_loss: 2, after_loss_most: 3}.
+
+Every trade enters at 1.1001. After one loss the risk is 2%, after two it would be 4% and is held at 3%, and after the win it is 1% again.
+
+| bar | time | open | high | low | close | signal at the close | equity |
+|---|---|---|---|---|---|---|---|
+| 0 | Tue 2026-12-08 10:00 | 1.0990 | 1.1002 | 1.0988 | 1.1000 | enter long | 10000.00 |
+| 1 | Tue 2026-12-08 10:30 | 1.1000 | 1.1004 | 1.0975 | 1.1000 | enter long | 9900.00 |
+| 2 | Tue 2026-12-08 11:00 | 1.1000 | 1.1004 | 1.0975 | 1.1000 | enter long | 9702.00 |
+| 3 | Tue 2026-12-08 11:30 | 1.1000 | 1.1045 | 1.0990 | 1.1000 | enter long | 10284.12 |
+| 4 | Tue 2026-12-08 12:00 | 1.1000 | 1.1014 | 1.0994 | 1.1011 | | 10335.5406 |
+
+```
+entry bar 1, long      1.1000 + 0.0001 = 1.1001
+stop                   1.1001 - 0.0020 = 1.0981
+target                 1.1001 + 2 * 0.0020 = 1.1041
+exit bar 1, stop       1.0981 = 1.0981
+size                   10000 * 0.01 / 0.0020 = 50000
+1R                     50000 * 0.0020 = 100.00
+gross                  50000 * (1.0981 - 1.1000) = -95.00
+spread                 50000 * 0.0001 = 5.00
+net                    -95.00 - 5.00 = -100.00
+R                      -100.00 / 100.00 = -1.00
+check                  50000 * (1.0981 - 1.1001) = -100.00
+```
+
+```
+entry bar 2, long      1.1000 + 0.0001 = 1.1001
+stop                   1.1001 - 0.0020 = 1.0981
+target                 1.1001 + 2 * 0.0020 = 1.1041
+exit bar 2, stop       1.0981 = 1.0981
+size                   9900 * 0.01 * 2 / 0.0020 = 99000
+1R                     99000 * 0.0020 = 198.00
+gross                  99000 * (1.0981 - 1.1000) = -188.10
+spread                 99000 * 0.0001 = 9.90
+net                    -188.10 - 9.90 = -198.00
+R                      -198.00 / 198.00 = -1.00
+check                  99000 * (1.0981 - 1.1001) = -198.00
+```
+
+```
+entry bar 3, long      1.1000 + 0.0001 = 1.1001
+stop                   1.1001 - 0.0020 = 1.0981
+target                 1.1001 + 2 * 0.0020 = 1.1041
+exit bar 3, target     1.1041 = 1.1041
+size                   9702 * 0.01 * min(2 * 2, 3) / 0.0020 = 145530
+1R                     145530 * 0.0020 = 291.06
+gross                  145530 * (1.1041 - 1.1000) = 596.673
+spread                 145530 * 0.0001 = 14.553
+net                    596.673 - 14.553 = 582.12
+R                      582.12 / 291.06 = 2.00
+check                  145530 * (1.1041 - 1.1001) = 582.12
+```
+
+```
+entry bar 4, long      1.1000 + 0.0001 = 1.1001
+stop                   1.1001 - 0.0020 = 1.0981
+target                 1.1001 + 2 * 0.0020 = 1.1041
+exit bar 4, end of data  1.1011 = 1.1011
+size                   10284.12 * 0.01 / 0.0020 = 51420.6
+1R                     51420.6 * 0.0020 = 102.8412
+gross                  51420.6 * (1.1011 - 1.1000) = 56.56266
+spread                 51420.6 * 0.0001 = 5.14206
+net                    56.56266 - 5.14206 = 51.4206
+R                      51.4206 / 102.8412 = 0.50
+check                  51420.6 * (1.1011 - 1.1001) = 51.4206
+```
+
+### 32. The leverage limit counts all open trades
+
+Manage: {add: signal, max_trades: 2}.
+
+The first trade is worth 24 times the account. The second may only fill up what is left of 30 times.
+
+| bar | time | open | high | low | close | signal at the close | equity |
+|---|---|---|---|---|---|---|---|
+| 0 | Tue 2026-12-08 10:00 | 1.1990 | 1.2001 | 1.1988 | 1.1998 | enter long, D 0.0005 | 10000.00 |
+| 1 | Tue 2026-12-08 10:30 | 1.1999 | 1.2004 | 1.1996 | 1.1999 | enter long, D 0.0005 | 9980.00 |
+| 2 | Tue 2026-12-08 11:00 | 1.1999 | 1.2007 | 1.1997 | 1.2005 | | 10124.75 |
+| 3 | Tue 2026-12-08 11:30 | 1.2005 | 1.2011 | 1.2001 | 1.2008 | | 10249.50 |
+
+```
+entry bar 1, long      1.1999 + 0.0001 = 1.2000
+stop                   1.2000 - 0.0005 = 1.1995
+target                 1.2000 + 2 * 0.0005 = 1.2010
+exit bar 3, target     1.2010 = 1.2010
+size                   min(10000 * 0.01 / 0.0005, 30 * 10000 / 1.2000) = 200000
+1R                     200000 * 0.0005 = 100.00
+gross                  200000 * (1.2010 - 1.1999) = 220.00
+spread                 200000 * 0.0001 = 20.00
+net                    220.00 - 20.00 = 200.00
+R                      200.00 / 100.00 = 2.00
+check                  200000 * (1.2010 - 1.2000) = 200.00
+```
+
+```
+entry bar 2, long      1.1999 + 0.0001 = 1.2000
+stop                   1.2000 - 0.0005 = 1.1995
+target                 1.2000 + 2 * 0.0005 = 1.2010
+exit bar 3, target     1.2010 = 1.2010
+size                   min(9980 * 0.01 / 0.0005, 30 * 9980 / 1.2000 - 200000) = 49500
+1R                     49500 * 0.0005 = 24.75
+gross                  49500 * (1.2010 - 1.1999) = 54.45
+spread                 49500 * 0.0001 = 4.95
+net                    54.45 - 4.95 = 49.50
+R                      49.50 / 24.75 = 2.00
+check                  49500 * (1.2010 - 1.2000) = 49.50
 ```

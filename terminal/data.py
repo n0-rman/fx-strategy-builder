@@ -196,8 +196,12 @@ def load(columns, name, symbol, clock=None, spread_unit=None, written=None):
         e.quality = quality                                             # what was found so far belongs to the answer
         raise
     bars = Bars(times, utc, *(table[field].to_numpy() for field in PRICES), volume, spread, step, symbol)
-    digest = hashlib.sha256(f"{symbol} {step} ".encode() + b"".join(getattr(bars, field).tobytes() for field in FIELDS))
-    return Dataset(digest.hexdigest()[:16], name, symbol, clock, bars, quality)
+    return Dataset(_id(bars), name, symbol, clock, bars, quality)
+
+
+def _id(bars):
+    digest = hashlib.sha256(f"{bars.symbol} {bars.step} ".encode() + b"".join(getattr(bars, f).tobytes() for f in FIELDS))
+    return digest.hexdigest()[:16]
 
 
 def _add(quality, check, severity, count, message, times=()):
@@ -566,3 +570,59 @@ def _spread(table, point, pip, unit, quality):
         message += f" {_bars((~known).sum())} without one get the spread you enter under costs."
     _add(quality, "spread", "warn" if doubt else "note", (~known).sum(), message, table["time"].to_numpy()[~known])
     return np.where(known, given * size, np.nan)
+
+
+# ---------- looking closer at a stored file ----------
+
+def part(dataset, first=None, last=None, bars=None, step=None):
+    """A new dataset cut from a stored one: the bars that open from `first` to `last` on the file's clock, joined to bars of
+    `step` seconds, and of those the newest `bars`. Locked prices stay locked, because a lock goes by date and not by file."""
+    whole = dataset.bars
+    start = 0 if first is None else np.searchsorted(whole.time, first)
+    end = len(whole) if last is None else np.searchsorted(whole.time, last, side="right")
+    cut = whole.part(start, max(start, end))
+    _enough(cut)
+    if step and step != whole.step:
+        joined = resample(cut, step)
+        complete = np.isin(joined.utc, resample(whole, step).utc)    # the first one may have lost its beginning to the cut
+        cut = joined.part(int(complete.argmax()) if complete.any() else len(joined), None)
+    if bars is not None:
+        cut = cut.part(max(0, len(cut) - bars), None)
+    _enough(cut)
+    if len(cut) == len(whole):                          # longer bars are always fewer
+        raise DataError("That is the whole price file. Choose other dates, fewer bars or longer ones.")
+    span = f"{_when(cut.time[0])[:10]} to {_when(cut.time[-1])[:10]}"
+    quality = [*dataset.quality]
+    _add(quality, "cut", "note", len(cut), f"Cut from {dataset.name}: {_bars(len(cut))} of {_length(cut.step)} length, {span}. "
+         "The notes above are about the whole file.")
+    return Dataset(_id(cut), f"{dataset.name}, {span}", dataset.symbol, dataset.clock, cut, quality)
+
+
+def statistics(dataset):
+    """The facts of a price file in groups of rows: [label, value] or [label, value, unit]. Sizes are in pips, a unit "time" is a
+    moment on the file's clock, in seconds."""
+    bars = dataset.bars
+    pip = _point_and_pip(pd.Series(bars.close))[1]
+
+    def sizes(word, values):
+        x = np.sort(values[np.isfinite(values)]) / pip
+        edge = max(1, math.ceil(len(x) / 100))
+        found = [("average", x.mean), ("smallest", x.min), ("largest", x.max), ("average of the smallest 1%", x[:edge].mean),
+                 ("average of the largest 1%", x[-edge:].mean)]
+        return [[f"{word}: {name}", float(f()) if len(x) else None, "pips"] for name, f in found]
+
+    waits = np.diff(bars.utc) - bars.step
+    longest = int(waits.argmax())
+    groups = {
+        "series": [["Bars", len(bars)], ["First bar", int(bars.time[0]), "time"], ["Last bar", int(bars.time[-1]), "time"],
+                   ["Length of a bar", bars.step, "seconds"], ["Trading days", len(np.unique(trading_days(bars.utc)))],
+                   ["Lowest price", float(bars.low.min()), "price"], ["Highest price", float(bars.high.max()), "price"],
+                   ["Change from first to last close", float(bars.close[-1] / bars.close[0] - 1), "share"]],
+        "ranges": sizes("Body", np.abs(bars.close - bars.open)) + sizes("High to low", bars.high - bars.low),
+        "spread": [["Bars with a spread", int(np.isfinite(bars.spread).sum())], *sizes("Spread", bars.spread)],
+        "gaps": [*sizes("Gap from a close to the next open", np.abs(bars.open[1:] - bars.close[:-1])),
+                 ["Longest pause without a bar", int(waits[longest]) / HOUR, "hours"],
+                 ["It began", int(bars.time[longest] + bars.step), "time"]],
+        "quality": [[q["message"], q["count"]] for q in dataset.quality],
+    }
+    return {"groups": [{"name": name, "rows": rows} for name, rows in groups.items()]}

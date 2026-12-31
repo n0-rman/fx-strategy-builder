@@ -1,4 +1,5 @@
-"""The research log: one SQLite file with the price files, what Kronos said, every run, the locked prices and the paper sessions.
+"""The research log: one SQLite file with the price files, what Kronos said, every run, the locked prices, the collection of
+strategies and the paper sessions.
 
 Nothing here deletes a run or a lock. A forgotten try would make the next one look like the first, and a lost lock would let the
 last test be taken twice.
@@ -13,6 +14,7 @@ import numpy as np
 
 from terminal.data import Bars, Dataset
 
+BACKTESTS = "study", "holdout"
 ARRAYS = [f.name for f in fields(Bars) if f.name not in ("step", "symbol")]
 TABLES = """
 CREATE TABLE IF NOT EXISTS forecasts (key TEXT PRIMARY KEY, samples INTEGER NOT NULL, closes BLOB NOT NULL);
@@ -21,6 +23,10 @@ CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, created TEXT NOT NULL, kin
     last INTEGER, summary TEXT NOT NULL, spec TEXT NOT NULL, days BLOB, returns BLOB, result TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS holdouts (symbol TEXT PRIMARY KEY, first INTEGER NOT NULL, last INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS looks (symbol TEXT NOT NULL, run TEXT NOT NULL, PRIMARY KEY (symbol, run));
+CREATE TABLE IF NOT EXISTS collection (id TEXT PRIMARY KEY, created TEXT NOT NULL, name TEXT NOT NULL, symbol TEXT NOT NULL,
+    step INTEGER NOT NULL, dataset TEXT NOT NULL, text TEXT NOT NULL, source TEXT NOT NULL, train TEXT NOT NULL,
+    "check" TEXT NOT NULL, since TEXT NOT NULL, weight REAL, days BLOB NOT NULL, returns BLOB NOT NULL,
+    UNIQUE (symbol, step, text));
 CREATE TABLE IF NOT EXISTS papers (id TEXT PRIMARY KEY, session TEXT NOT NULL);
 """
 
@@ -37,7 +43,12 @@ def text(value):
 
 
 def unpacked(row):
-    return {name: json.loads(value) if name in ("summary", "spec", "result") else value for name, value in dict(row).items()}
+    packed = "summary", "spec", "result", "train", "check"
+    return {name: json.loads(value) if name in packed else value for name, value in dict(row).items()}
+
+
+def moment():
+    return f"{datetime.now():%Y-%m-%d %H:%M}"
 
 
 class Store:
@@ -85,11 +96,21 @@ class Store:
     def datasets(self):
         return [json.loads(known) for known, in self._ask("SELECT about FROM datasets ORDER BY rowid DESC")]
 
+    def needs(self, key):
+        """Whether an entry of the collection was made from this price file, or a run names it anywhere in its spec. Paper
+        sessions belong to runs, so they are covered."""
+        return self._one("SELECT 1 FROM collection WHERE dataset = ? UNION ALL "
+                         "SELECT 1 FROM runs, json_tree(spec) WHERE json_tree.value = ?", key, key) is not None
+
+    def remove_dataset(self, key):
+        self._ask("DELETE FROM datasets WHERE id = ?", key)
+
     # ---- runs, the newest first
 
     def save_run(self, kind, spec, summary, result, daily=None):
-        """Returns the id of the run. `daily` is (days, returns): what a study earned each day on prices it had not seen."""
-        key, now, (days, returns) = secrets.token_hex(4), f"{datetime.now():%Y-%m-%d %H:%M}", daily or ([], [])
+        """Returns the id of the run. `daily` is (days, returns): what a study earned each day on prices it had not seen. A job of
+        the lab gives the first and the last day it looked at, and no returns."""
+        key, now, (days, returns) = secrets.token_hex(4), moment(), daily or ([], [])
         first, last = (int(days[0]), int(days[-1])) if len(days) else (None, None)
         self._ask("INSERT INTO runs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                   key, now, kind, summary.get("symbol"), first, last, text(summary), text(spec),
@@ -100,21 +121,61 @@ class Store:
         found = self._one("SELECT id, created, kind, summary, spec, result FROM runs WHERE id = ?", key)
         return unpacked(found) if found else None
 
-    def runs(self):
-        """Every run without its spec and its result."""
-        return [unpacked(row) for row in self._ask("SELECT id, created, kind, summary FROM runs ORDER BY rowid DESC")]
+    def runs(self, *kinds):
+        """The runs of these kinds without their specs and their results; the backtests if no kind is given."""
+        kinds = kinds or BACKTESTS
+        return [unpacked(row) for row in self._ask("SELECT id, created, kind, summary FROM runs WHERE kind IN "
+                                                   f"({', '.join('?' * len(kinds))}) ORDER BY rowid DESC", *kinds)]
 
     def shown(self, symbol):
-        """(moment, run): how far the runs and the tests of Kronos of this instrument have shown its prices, in UTC seconds, and
-        the one that went furthest."""
-        found = self._ask("SELECT summary, id FROM runs WHERE symbol = ?", symbol)
-        return max(((json.loads(summary).get("until", 0), run) for summary, run in found), default=(0, None))
+        """(moment, run): how far the runs, the tests of Kronos and the lab have shown the prices of this instrument, in UTC
+        seconds, and the one that went furthest. A job that looks at several instruments says so in `others`: {symbol: moment}."""
+        found = self._ask("SELECT summary, id FROM runs WHERE symbol = ? OR json_extract(summary, '$.others') IS NOT NULL",
+                          symbol)
+        until = lambda about: about.get("until", 0) if about.get("symbol") == symbol else about["others"].get(symbol, 0)
+        return max((one for summary, run in found if (one := (until(json.loads(summary)), run))[0]), default=(0, None))
 
     def attempts(self, symbol, first, last):
         """[(days, returns)] of every earlier study of this instrument tried on some of the days from `first` to `last`."""
         found = self._ask("SELECT days, returns FROM runs WHERE kind = 'study' AND symbol = ? AND first <= ? AND last >= ?",
                           symbol, last, first)
         return [(np.frombuffer(days, np.int64), np.frombuffer(returns, np.float64)) for days, returns in found]
+
+    def tried(self, symbol, first, last):
+        """How many candidates and settings the lab has tried on this instrument, on some of the days from `first` to `last`."""
+        found = self._ask("SELECT summary FROM runs WHERE kind != 'study' AND symbol = ? AND first <= ? AND last >= ?",
+                          symbol, last, first)
+        return sum(json.loads(summary).get("tried", 0) for summary, in found)
+
+    # ---- the collection: strategies worth keeping, the newest first
+
+    def add_entry(self, days, returns, train, check, **entry):
+        """Adds a strategy and returns its id. `since` is the first day whose prices did not choose it. The same
+        text for the same pair and timeframe is there once: then it is the id of that one, which stays as it is."""
+        row = {**entry, "id": secrets.token_hex(4), "created": moment(), "train": text(train), "check": text(check),
+               "days": np.asarray(days, np.int64).tobytes(), "returns": np.asarray(returns, np.float64).tobytes()}
+        columns = ("id", "created", "name", "symbol", "step", "dataset", "text", "source", "train", "check", "since", "days",
+                   "returns")
+        self._ask(f"INSERT OR IGNORE INTO collection ({', '.join(f'"{name}"' for name in columns)}) "
+                  f"VALUES ({', '.join('?' * len(columns))})", *(row[name] for name in columns))
+        return self._one("SELECT id FROM collection WHERE symbol = ? AND step = ? AND text = ?",
+                         row["symbol"], row["step"], row["text"])["id"]
+
+    def entries(self):
+        """Every entry without its text and its days."""
+        return [unpacked(row) for row in self._ask('SELECT id, created, name, symbol, step, dataset, source, train, "check", '
+                                                   "since, weight FROM collection ORDER BY rowid DESC")]
+
+    def entry(self, key):
+        found = self._one("SELECT * FROM collection WHERE id = ?", key)
+        return found and {**unpacked(found), "days": np.frombuffer(found["days"], np.int64),
+                          "returns": np.frombuffer(found["returns"], np.float64)}
+
+    def change_entry(self, key, name, weight):
+        self._ask("UPDATE collection SET name = ?, weight = ? WHERE id = ?", name, weight, key)
+
+    def remove_entry(self, key):
+        self._ask("DELETE FROM collection WHERE id = ?", key)
 
     # ---- the prices kept back for one last test
 

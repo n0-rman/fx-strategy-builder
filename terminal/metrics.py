@@ -114,20 +114,27 @@ def usual_streaks(lost, runs=1000):
 
 # ---------- luck of the best of several tries: Bailey and Lopez de Prado, "The Deflated Sharpe Ratio" ----------
 
-def deflated_sharpe(returns, others):
+def deflated_sharpe(returns, others, searched=0):
     """The chance that the Sharpe Ratio beats what the best of all tries would show by luck. None if the account did not move.
-    `returns` and each of `others`, the earlier runs on overlapping dates, are (days, daily returns)."""
+    `returns` and each of `others`, the earlier runs on overlapping dates, are (days, daily returns).
+
+    `searched` is how many candidates and settings the lab has tried on overlapping dates. Only their number is known, not their
+    daily returns, so each one counts as a try of its own that has nothing in common with the others. That is the most they can be
+    worth: many of them move alike, and tries that move alike leave less room for luck. The error is on the safe side and
+    small, because the hurdle grows with the root of the logarithm of the number: the best of 1,000 useless tries reaches 3.3
+    standard errors and that of 10,000 reaches 3.9. Counting too few would pass luck off as skill, and nothing later would
+    notice."""
     days, values = returns
     if len(values) < 3 or values.std() == 0:
         return None
-    tries, effective = count_tries([returns, *others])
+    tries, effective = (n + searched for n in count_tries([returns, *others]))
     off = (values - values.mean()) / values.std()
     hurdle = best_by_luck(effective) / sqrt(len(values) - 1)
     yearly = hurdle * sqrt(len(values) / float(days[-1] - days[0] + 1) * YEAR)
     note = "First run on these dates, so there is nothing to correct for."
     if tries > 1:
-        note = (f"You have tried {tries} versions on these dates. The best of {tries} useless ones would show a Sharpe Ratio of "
-                f"about {yearly:.1f}.")
+        note = (f"You have tried {tries:,} versions on these dates. The best of {tries:,} useless ones would show a Sharpe Ratio "
+                f"of about {yearly:.1f}.")
     return {"value": chance_above(hurdle, float(values.mean() / values.std()), len(values), float(np.mean(off ** 3)),
                                   float(np.mean(off ** 4))),
             "attempts": tries, "effective": effective, "luck_sharpe": yearly, "note": note}

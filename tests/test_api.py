@@ -125,6 +125,9 @@ def test_setup(api, root):
                      "params": {"fast": [5, 10], "slow": [20, 40]}, "defaults": cross["defaults"]}
     assert asks["uses_kronos"] and fade["text"] == (root / "strategies" / "bollinger_fade.py").read_text("utf8")
     assert set(broken) == {"file", "error"} and "broken.yaml, line 2" in broken["error"]
+    assert before["language"][0]["word"] == "open" and before["manage"][0]["key"] == "trail"
+    assert set(before["blocks"][0]) == {"name", "group", "says", "role", "long", "short"}
+    assert [t["name"] for t in before["templates"]] == ["Simple", "Careful", "Trend", "Reversal"] and before["designs"]
     first = post(api, "datasets", **FILE)
     second = post(api, "datasets", **{**FILE, "columns": prices(2)})
     assert get(api, "setup")["datasets"] == [second, first]
@@ -238,9 +241,9 @@ def test_wrong_inputs_are_refused_before_anything_starts(api, change, field, say
 
 
 def test_a_symbol_without_costs_is_refused(api):
-    data = post(api, "datasets", **{**FILE, "symbol": "GBPUSD"})["id"]
+    data = post(api, "datasets", **{**FILE, "symbol": "USDZAR"})["id"]
     reply = post(api, "jobs", 400, kind="study", dataset=data, strategy={"file": "cross.yaml"})
-    assert reply == {"error": "GBPUSD is not in instruments.yaml. Add it there with its costs.", "field": "symbol"}
+    assert reply == {"error": "USDZAR is not in instruments.yaml. Add it there with its costs.", "field": "symbol"}
 
 
 def test_a_study_from_the_inputs_to_the_list_of_runs(api, root, tmp_path):

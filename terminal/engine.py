@@ -7,7 +7,7 @@ nobody knows whether the high or the low came first, so when stop and target wer
 from bisect import bisect_left
 from dataclasses import dataclass, replace
 from functools import lru_cache
-from math import nan, sqrt
+from math import inf, nan, sqrt
 
 import numpy as np
 import pandas as pd
@@ -25,6 +25,7 @@ class Signals:
     exit_short: np.ndarray
     stop: np.ndarray                                    # NaN means no trade
     target: np.ndarray                                  # NaN means none: a strategy that needs one must not signal without it
+    plan: object = None                                 # manage.Plan: how open trades are managed, None if they are left alone
 
 
 @dataclass(frozen=True)
@@ -69,7 +70,7 @@ class Trade:
     exit_bar: int
     entry: float                                        # fill prices, spread and slippage included
     exit: float
-    stop: float                                         # price levels, on the side of the market that triggers them
+    stop: float                                         # price levels at the entry, on the side of the market that triggers them
     target: float
     units: float
     risk: float                                         # money lost if the stop fills exactly at its level
@@ -83,7 +84,8 @@ class Trade:
     r: float
     mae: float                                          # worst and best result in R at the prices it could have been closed at
     mfe: float
-    reason: str                                         # stop, gap (past the stop at an open), target, signal, end
+    reason: str                                         # stop, gap (past the stop at an open), target, signal, end;
+                                                        # with a plan also moved (a stop that had moved), time, opposite
     capped: bool                                        # size cut by the leverage limit
     both: bool                                          # stop and target touched in the same bar, counted as stop
 
@@ -189,69 +191,122 @@ def way_out(prices, stop, target, j, last):
     return k, False, target, "target", False
 
 
-def simulate(bars, signals, costs, sizing, equity=10_000.0, start=0, end=None):
-    """Trades the signals of bars[start:end]: starts without a position and closes what is still open at the last close.
-    Inside, all prices of a short are times -1: see way_out_prices."""
-    cut = slice(start, end)
-    opens, close, long, short = bars.open[cut], bars.close[cut], signals.long[cut], signals.short[cut]
-    n, slip, fee = len(opens), costs.slippage * costs.pip, costs.commission / costs.lot
-    spread, open_spread = spreads(bars, costs, cut)
-    by_open, by_end = nights(bars, cut)
-    sides = {side: (way_out_prices(bars, cut, side, spread, open_spread), [*np.flatnonzero(leave[cut]).tolist(), n - 1],
-                    rate / 100 / YEAR)
-             for side, leave, rate in ((1, signals.exit_long, costs.funding_long), (-1, signals.exit_short, costs.funding_short))}
-    trades, skipped, exit_bars = [], {}, []
-    money, gross_money = [float(equity)], [float(equity)]                       # the account after each trade
-    floating, gross_floating = np.zeros(n), np.zeros(n)                         # result of the open position at each close
-    free = 0                                                                    # first close that may decide an entry
-    for i in np.flatnonzero(long | short).tolist():
-        j, balance = i + 1, money[-1]
-        if i < free or j == n:
-            continue
-        if balance <= 0:
-            break
-        side = 1 if long[i] else -1
-        prices, leave, rate = sides[side]
-        distance, reach = float(signals.stop[start + i]), float(signals.target[start + i])
-        paid = float(open_spread[j])
-        entry = side * float(opens[j]) + slip + (paid if side == 1 else 0.0)
+@dataclass(slots=True)
+class Position:
+    """An open trade. All prices of a short are times -1, as in way_out_prices."""
+    side: int
+    signal: int                                         # bars, counted from the first one of the run
+    entry_bar: int
+    entry: float
+    distance: float                                     # from the entry to the stop it began with
+    stop: float
+    target: float
+    units: float
+    capped: bool
+    balance: float
+    nightly: float                                      # funding for one night
+    best: float = -inf                                  # highest close so far, for a stop that follows it
+
+
+class Book:
+    """The account of a run: opens and closes trades at their costs and keeps what became of them. When something happens is
+    decided by those who call it, `simulate` here and in manage.py."""
+
+    def __init__(self, bars, costs, sizing, equity, start, end):
+        cut = slice(start, end)
+        self.bars, self.sizing, self.start = bars, sizing, start
+        self.slip, self.fee = costs.slippage * costs.pip, costs.commission / costs.lot
+        self.rates = {1: costs.funding_long / 100 / YEAR, -1: costs.funding_short / 100 / YEAR}
+        self.opens, self.closes = bars.open[cut], bars.close[cut]
+        self.spread, self.open_spread = spreads(bars, costs, cut)
+        self.by_open, self.by_end = nights(bars, cut)
+        self.prices = {side: way_out_prices(bars, cut, side, self.spread, self.open_spread) for side in (1, -1)}
+        self.trades, self.skipped, self.exit_bars = [], {}, []
+        self.money, self.gross_money = [float(equity)], [float(equity)]         # the account after each trade
+        self.floating, self.gross_floating = np.zeros(len(self.opens)), np.zeros(len(self.opens))    # open results at each close
+
+    def refuse(self, problem):
+        self.skipped[problem] = self.skipped.get(problem, 0) + 1
+
+    def enter(self, i, side, both, distance, reach, balance, held=0.0, times=1.0):
+        """The position a signal at the close of bar i opens, None if it is refused. `held` are the units that are open already,
+        and the risk is multiplied by `times`."""
+        j, sizing = i + 1, self.sizing
+        paid = float(self.open_spread[j])
+        entry = side * float(self.opens[j]) + self.slip + (paid if side == 1 else 0.0)
         price = abs(entry)
-        volatility = yearly_volatility(bars, start + i) if sizing.kind == "volatility" else None
-        problem = refusal(long[i] and short[i], distance, reach, price, paid + slip, volatility)
+        volatility = yearly_volatility(self.bars, self.start + i) if sizing.kind == "volatility" else None
+        limit = balance * sizing.max_leverage / price - held
+        problem = refusal(both, distance, reach, price, paid + self.slip, volatility)
+        if not problem and limit <= 0:
+            problem = "open trades already use all of the leverage"
         if problem:
-            skipped[problem] = skipped.get(problem, 0) + 1
-            continue
+            return self.refuse(problem)
         units = balance * sizing.risk / distance if volatility is None else balance * sizing.vol_target / volatility / price
-        limit = balance * sizing.max_leverage / price
+        units *= times
         capped, units = units > limit, min(units, limit)
+        return Position(side, i, j, entry, distance, entry - distance, entry + reach, units, capped, balance,
+                        units * price * self.rates[side])
 
-        stop, target, last = entry - distance, entry + reach, leave[bisect_left(leave, j)]
-        k, at_open, level, reason, both = way_out(prices, stop, target, j, last)
-        free = min(k, last)                                                     # an exit signal makes room at the same open
-
-        slip_out = 0.0 if reason == "target" else slip
-        leaving, risk, nightly = level - slip_out, units * distance, units * price * rate
-        if side == -1:                                                          # pays the spread when it buys, at the exit
-            paid = float((open_spread if at_open else spread)[k])
-        spread_cost, slippage, commission = units * paid, units * (slip + slip_out), units * fee * 2
-        funding = nightly * float((by_open if at_open else by_end)[k] - by_open[j]) + 0.0       # 0.0 also when it would be -0.0
+    def leave(self, p, k, at_open, level, reason, both):
+        """Closes a position in bar k at the price `level`, before slippage."""
+        j, side, entry, units, distance, balance = p.entry_bar, p.side, p.entry, p.units, p.distance, self.money[-1]
+        opens, worst, best, close = self.prices[side]
+        slip_out = 0.0 if reason == "target" else self.slip
+        leaving, risk = level - slip_out, units * distance
+        if side == 1:                                   # the spread is paid when it buys: a long enters, a short leaves
+            paid = float(self.open_spread[j])
+        else:
+            paid = float((self.open_spread if at_open else self.spread)[k])
+        spread_cost, slippage, commission = units * paid, units * (self.slip + slip_out), units * self.fee * 2
+        funding = p.nightly * float((self.by_open if at_open else self.by_end)[k] - self.by_open[j]) + 0.0      # never -0.0
         gross = units * (leaving - entry) + spread_cost + slippage
         net = gross - spread_cost - slippage - commission - funding
 
         held = slice(j, k)
-        floating[held] = units * (prices[3][held] - entry) - units * fee - nightly * (by_end[held] - by_open[j])
-        gross_floating[held] = units * side * (close[held] - opens[j])
+        due = p.nightly * (self.by_end[held] - self.by_open[j])
+        self.floating[held] += units * (close[held] - entry) - units * self.fee - due
+        self.gross_floating[held] += units * side * (self.closes[held] - self.opens[j])
         # Of the exit bar only the open surely came before the exit, unless the position was held to the last close.
-        seen, sure = slice(j, k + (reason == "end")), [leaving] if at_open else [leaving, float(prices[0][k])]
-        mae = (float(prices[1][seen].min(initial=min(sure))) - entry) / distance
-        mfe = (float(prices[2][seen].max(initial=max(sure))) - entry) / distance
+        seen, sure = slice(j, k + (reason == "end")), [leaving] if at_open else [leaving, float(opens[k])]
+        mae = (float(worst[seen].min(initial=min(sure))) - entry) / distance
+        mfe = (float(best[seen].max(initial=max(sure))) - entry) / distance
 
-        trades.append(Trade(side, start + i, start + j, start + k, side * entry, side * leaving, side * stop, side * target,
-                            units, risk, balance, gross, spread_cost, slippage, commission, funding, net, net / risk,
-                            mae, mfe, reason, capped, both))
-        exit_bars.append(k)
-        money.append(balance + net)
-        gross_money.append(gross_money[-1] + gross)
-    stretches = np.diff([0, *exit_bars, n])                                     # bars from one exit to the next
-    return Result(trades, np.repeat(money, stretches) + floating, np.repeat(gross_money, stretches) + gross_floating,
-                  skipped, start)
+        self.trades.append(Trade(side, self.start + p.signal, self.start + j, self.start + k, side * entry, side * leaving,
+                                 side * (entry - distance), side * p.target, units, risk, p.balance, gross, spread_cost, slippage,
+                                 commission, funding, net, net / risk, mae, mfe, reason, p.capped, both))
+        self.exit_bars.append(k)
+        self.money.append(balance + net)
+        self.gross_money.append(self.gross_money[-1] + gross)
+
+    def result(self):
+        stretches = np.diff([0, *self.exit_bars, len(self.opens)])              # bars from one exit to the next
+        return Result(self.trades, np.repeat(self.money, stretches) + self.floating,
+                      np.repeat(self.gross_money, stretches) + self.gross_floating, self.skipped, self.start)
+
+
+def simulate(bars, signals, costs, sizing, equity=10_000.0, start=0, end=None):
+    """Trades the signals of bars[start:end]: starts without a position and closes what is still open at the last close."""
+    if signals.plan is not None:
+        from terminal import manage                     # only here, because it is built on this module
+        return manage.simulate(bars, signals, costs, sizing, equity, start, end)
+    cut, book = slice(start, end), Book(bars, costs, sizing, equity, start, end)
+    long, short, n = signals.long[cut], signals.short[cut], len(book.opens)
+    leaves = {side: [*np.flatnonzero(leave[cut]).tolist(), n - 1]
+              for side, leave in ((1, signals.exit_long), (-1, signals.exit_short))}
+    free = 0                                                                    # first close that may decide an entry
+    for i in np.flatnonzero(long | short).tolist():
+        j = i + 1
+        if i < free or j == n:
+            continue
+        if book.money[-1] <= 0:
+            break
+        position = book.enter(i, 1 if long[i] else -1, long[i] and short[i], float(signals.stop[start + i]),
+                              float(signals.target[start + i]), book.money[-1])
+        if position:
+            leave = leaves[position.side]
+            last = leave[bisect_left(leave, j)]
+            k, *how = way_out(book.prices[position.side], position.stop, position.target, j, last)
+            free = min(k, last)                                                 # an exit signal makes room at the same open
+            book.leave(position, k, *how)
+    return book.result()

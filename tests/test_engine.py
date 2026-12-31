@@ -11,9 +11,11 @@ from zoneinfo import ZoneInfo
 
 import numpy as np
 import pytest
+import yaml
 
 from terminal.data import WEEK, Bars
 from terminal.engine import Costs, Signals, Sizing, rollovers, simulate
+from terminal.manage import DISTANCES, Plan
 
 HALF_HOUR = 1800
 MONDAY = 1_767_571_200                 # 2026-01-05 00:00 UTC
@@ -66,6 +68,11 @@ def read(name):
         if distance:
             stop[i] = nan if distance == "undefined" else float(distance)
 
+    plan = None
+    for line in re.findall(r"^Manage: (.*)\.$", text, flags=re.M):
+        given = yaml.safe_load(line)
+        plan = Plan(**given | {key: np.full(n, given[key]) for key in DISTANCES if key in given})
+
     trades = []
     for block in re.findall(r"```\n(.*?)```", text, flags=re.S):
         trades.append(dict(slippage=0, commission=0, funding=0))
@@ -73,8 +80,8 @@ def read(name):
             figure, formula, value = re.fullmatch(r"(\S+(?: \S+)*)\s{2,}(.+) = (-?[\d.]+)", line).groups()
             assert exactly(formula) == Fraction(value), line
             trades[-1][figure] = float(value)
-    refused = re.findall(r"Skipped: (\d+) (no valid stop|both directions)", text)
-    return SimpleNamespace(bars=bars, signals=Signals(*wishes.values(), stop, 2 * stop), equity=equity,
+    refused = re.findall(r"Skipped: (\d+) ([^.]+)\.", text)
+    return SimpleNamespace(bars=bars, signals=Signals(*wishes.values(), stop, 2 * stop, plan), equity=equity,
                            costs=Costs(**settings, file_spread=per_bar), trades=trades, curve=[float(row[-1]) for row in rows],
                            skipped={reason: int(count) for count, reason in refused})
 
@@ -85,7 +92,7 @@ def play(case, bars=None, signals=None, costs=None, **window):
 
 def in_words_of_the_oracle(t):
     """`check` is the net worked out a second way, from the two fills. The oracle calls a gap past the stop a stop."""
-    reason = {"gap": "stop", "end": "end of data"}.get(t.reason, t.reason)
+    reason = {"gap": "stop", "end": "end of data", "moved": "moved stop"}.get(t.reason, t.reason)
     return {f"entry bar {t.entry_bar}, {'long' if t.side == 1 else 'short'}": t.entry, "stop": t.stop, "target": t.target,
             f"exit bar {t.exit_bar}, {reason}": t.exit, "size": t.units, "1R": t.risk, "gross": t.gross, "spread": t.spread,
             "slippage": t.slippage, "commission": t.commission, "funding": t.funding, "net": t.net, "R": t.r,
@@ -100,13 +107,15 @@ def test_worked_out_by_hand(name):
         hand.pop("nights", None)                        # they are part of the funding
     assert [in_words_of_the_oracle(t) for t in result.trades] == [pytest.approx(hand, abs=1e-6) for hand in case.trades]
     assert result.equity.tolist() == pytest.approx(case.curve, abs=1e-6)
-    both = result.skipped.pop("long and short at the same time", 0)
-    refused = {"both directions": both, "no valid stop": sum(result.skipped.values())}
-    assert {reason: n for reason, n in refused.items() if n} == case.skipped
+    refused = {}
+    for reason, count in result.skipped.items():
+        word = "both directions" if reason.startswith("long and") else "no valid stop" if reason.startswith("stop") else reason
+        refused[word] = refused.get(word, 0) + count
+    assert refused == case.skipped
 
 
 def test_no_case_is_overlooked():
-    assert len(CASES) == 46 and sum(len(read(name).trades) for name in CASES) == 47
+    assert len(CASES) == 66 and sum(len(read(name).trades) for name in CASES) == 80
 
 
 @pytest.mark.parametrize("name, mae, mfe, both", [
@@ -130,7 +139,7 @@ def test_worst_and_best_moment_by_hand(name, mae, mfe, both):
 
 def test_account_before_each_trade_and_cut_sizes():
     assert [t.balance for t in play(read("15")).trades] == pytest.approx([10_000, 10_070])
-    assert {name for name in CASES if any(t.capped for t in play(read(name)).trades)} == {"12a", "12b"}
+    assert {name for name in CASES if any(t.capped for t in play(read(name)).trades)} == {"12a", "12b", "32"}
 
 
 def test_the_curve_before_costs():

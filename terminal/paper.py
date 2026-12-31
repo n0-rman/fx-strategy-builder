@@ -88,16 +88,23 @@ def replay(session, bars, strategy, kronos, costs, sizing, equity, used, limits)
         kronos.first = max(kronos.first, first - 1)     # a cross looks one bar back; asking about older ones only takes time
     signals = strategy.signals(bars, used, kronos)
     enter, leave, events = np.zeros(n, bool), np.zeros(n, bool), []
-    allowed = lambda: replace(signals, long=signals.long & enter, short=signals.short & enter,
-                              exit_long=signals.exit_long | leave, exit_short=signals.exit_short | leave)
+
+    def allowed():
+        """The signals without the entries that `enter` forbids. A plan is told which bars those are: it can add a trade without a
+        signal, and a signal for the other side may still close one."""
+        left = {"plan": replace(signals.plan, enter=enter)} if signals.plan else {
+            "long": signals.long & enter, "short": signals.short & enter}
+        return replace(signals, **left, exit_long=signals.exit_long | leave, exit_short=signals.exit_short | leave)
     for period in session["periods"]:
         a, b = place(period["from"]), place(period["to"])
         enter[a:b - 1] = True                           # what the close of bar b - 1 decides would open after the Stop
         leave[b - 1] |= period["to"] is not None
         state, total, highest, fall = "running" if a < n else "waiting", 0.0, 0.0, 0.0
-        for t in simulate(bars, allowed(), costs, sizing, equity, a).trades if a < n else []:
+        for t in simulate(bars, allowed(), costs, sizing, equity, first).trades if a < n else []:
             if t.reason == "end":
                 break
+            if t.signal < a:                            # an earlier period; a plan may look back at it
+                continue
             total += t.r
             highest, before = max(highest, total), state
             fall = highest - total
@@ -105,7 +112,8 @@ def replay(session, bars, strategy, kronos, costs, sizing, equity, used, limits)
             if state not in ("running", before):
                 events.append({"at": int(bars.utc[t.exit_bar]), "kind": state, "fall": fall})
             if state == "limit":
-                enter[t.signal + 1:] = False            # not even a trade the other way at the same open
+                inside = t.reason in ("stop", "moved", "target")        # else at the open, and not even a trade the other way may
+                enter[t.exit_bar - (not inside):] = False               # begin there; others that are open go on
                 break
         if period["to"]:
             state = "stopped"

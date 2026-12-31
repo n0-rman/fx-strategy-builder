@@ -12,7 +12,7 @@ from typing import NamedTuple
 import numpy as np
 import pandas as pd
 
-from terminal import data, metrics, research
+from terminal import data, manage, metrics, research
 from terminal.engine import Result, Signals, Sizing, simulate
 from terminal.metrics import MARGIN, MIN_SIDE, MIN_TRADES, NORMAL, YEAR
 from terminal.strategy import check_lookahead
@@ -82,8 +82,7 @@ def study(bars, strategy, costs, sizing, kronos, store, equity=10_000.0, progres
         days, closes = metrics.daily(seen, run.start, run.equity)
         result["daily"] = days, metrics.changes(equity, closes)
         if enough:
-            earlier = store.attempts(bars.symbol, int(days[0]), int(days[-1]))
-            result["deflated"] = metrics.deflated_sharpe(result["daily"], earlier)
+            result["deflated"] = corrected(result["daily"], bars.symbol, store)
     result |= {
         "strategy": about(strategy, used), "basis": basis,
         "windows": windows(seen, stretches, run.trades, months, basis),
@@ -95,9 +94,12 @@ def study(bars, strategy, costs, sizing, kronos, store, equity=10_000.0, progres
         "monte_carlo": futures(run.trades, net["per_year"], seed, progress) if enough else None,
         "holdout": holdout(bars, held, lock, looked),
         "breakdowns": research.breakdowns(result["trades"], seed), "features": research.features(seen, result["trades"], oracle),
+        "more": research.closer(seen, run, net),
     }
     if strategy.uses_kronos and not result["baselines"]["without_kronos"]:
         why["without_kronos"] = "The Kronos conditions of this strategy cannot be taken out."
+    if enough and not result["monte_carlo"]:
+        why["monte_carlo"] = f"Needs {MIN_TRADES} times with open trades, and a pause without one between them."
     if not result["heatmap"]:
         why["heatmap"] = "This strategy has no settings to vary."
     result["verdict"] = verdict(result, basis == "unseen" and lost_money(net, stretches, table))
@@ -134,10 +136,10 @@ def open_holdout(bars, strategy, costs, sizing, kronos, store, equity, study, pr
         "windows": windows(known, [stretch], run.trades, None, "holdout"),
         "funnel": [], "heatmap": None, "monte_carlo": None,
         "baselines": {"random": None, "without_kronos": None, "buy_hold": buy_and_hold(known, run, costs, equity)},
-        "deflated": study["deflated"] and metrics.deflated_sharpe(
-            unseen, store.attempts(bars.symbol, int(days[0]), int(days[-1]))),
+        "deflated": study["deflated"] and corrected(unseen, bars.symbol, store),
         "holdout": holdout(bars, held, lock, lock["run"]), "breakdowns": research.breakdowns(result["trades"]),
         "features": research.features(known, result["trades"], oracle),
+        "more": research.closer(known, run, result["figures"]["net"]),
     }
     result["why"] |= dict.fromkeys(("heatmap", "monte_carlo", "random", "without_kronos"), ELSEWHERE)
     if not result["deflated"]:
@@ -148,6 +150,13 @@ def open_holdout(bars, strategy, costs, sizing, kronos, store, equity, study, pr
     result["warnings"] = warnings(result, sizing, 0, MIN_TRADES)
     store.open_holdout(bars.symbol, study["id"])
     return result
+
+
+def corrected(unseen, symbol, store):
+    """The Deflated Sharpe Ratio of unseen (days, returns): corrected for the earlier studies on some of the same days, and for
+    the candidates and settings the lab has tried on them."""
+    period = symbol, int(unseen[0][0]), int(unseen[0][-1])
+    return metrics.deflated_sharpe(unseen, store.attempts(*period), store.tried(*period))
 
 
 # ---------- which bars are used for what ----------
@@ -382,6 +391,7 @@ def random_entries(bars, stretches, trades, costs, seed, progress):
     when = pd.to_datetime(bars.utc, unit="s", utc=True).tz_convert("America/New_York")
     clock = np.asarray(when.hour * 60 + when.minute)
     active = [s for s in stretches if s.params is not None]
+    ways_out = [manage.ways_out(s.signals) for s in active]
     choices = [s.start + np.flatnonzero(clock[s.start:s.end - 1] == clock[i]) for s in active for i in signal[
         (signal >= s.start) & (signal < s.end)]]
     many = np.array([len(c) for c in choices])
@@ -396,8 +406,8 @@ def random_entries(bars, stretches, trades, costs, seed, progress):
         long, short, stops, targets = (np.full(len(bars), blank) for blank in (False, False, np.nan, np.nan))
         long[taken], short[taken] = side[owner[taken]] == 1, side[owner[taken]] == -1
         stops[taken], targets[taken] = stop[owner[taken]], target[owner[taken]]
-        for s in active:
-            signals = Signals(long, short, s.signals.exit_long, s.signals.exit_short, stops, targets)
+        for s, (leave_long, leave_short, plan) in zip(active, ways_out):
+            signals = Signals(long, short, leave_long, leave_short, stops, targets, plan)
             for t in simulate(bars, signals, costs, Sizing(), start=s.start, end=s.end).trades:
                 row[owner[t.signal]] = t.r
     never = np.isnan(results).all(axis=0)               # always blocked by another random trade: only the real result is known
@@ -419,9 +429,13 @@ def without_kronos(bars, strategy, stretches, costs, sizing, years, seed):
     r, kept = [], []
     for s in stretches:
         if s.params is not None:
-            for t in simulate(bars, plain.signals(bars, s.params, None), costs, sizing, start=s.start, end=s.end).trades:
+            decided, passes = plain.signals(bars, s.params, None), False
+            for t in sorted(simulate(bars, decided, costs, sizing, start=s.start, end=s.end).trades, key=lambda t: t.signal):
+                name = "long" if t.side == 1 else "short"
+                if getattr(decided, name)[t.signal]:    # a trade added to a loss has no signal; it goes with the one before it
+                    passes = bool(getattr(s.signals, name)[t.signal])
                 r.append(t.r)
-                kept.append(bool((s.signals.long if t.side == 1 else s.signals.short)[t.signal]))
+                kept.append(passes)
     r, kept = np.array(r), np.array(kept, bool)
     n, k = len(r), int(kept.sum())
     better = None
@@ -446,10 +460,20 @@ def buy_and_hold(bars, run, costs, equity):
 
 
 def futures(trades, per_year, seed, progress):
-    """Other orders of luck: 5,000 runs that draw from the trades at random. Drawdowns are measured after each trade."""
-    rng, n, year = np.random.default_rng([seed, 2]), len(trades), max(1, round(per_year))
-    r, gain, risked = (np.array(x) for x in zip(*[(t.r, t.net / t.balance, t.risk / t.balance) for t in trades]))
-    without_edge = gain - r.mean() * risked
+    """Other orders of luck: 5,000 runs that draw from the trades at random. Drawdowns are measured after each trade. Trades that
+    were open together win and lose together, so they are drawn as one. None if they were too rarely apart to draw from."""
+    groups, over = [], -1
+    for t in sorted(trades, key=lambda t: t.entry_bar):
+        if t.entry_bar >= over:
+            groups.append([])
+        groups[-1].append((t.r, t.net / t.balance, t.risk / t.balance))
+        over = max(over, t.exit_bar)
+    if len(groups) < MIN_TRADES:
+        return None
+    rng, n, share = np.random.default_rng([seed, 2]), len(groups), len(groups) / len(trades)
+    year = max(1, round(per_year * share))
+    r, gain, risked = np.array([np.sum(group, axis=0) for group in groups]).T
+    without_edge = gain - r.sum() / len(trades) * risked
     account = lambda moves: np.cumprod(np.maximum(1 + moves, 0), axis=1)        # a loss beyond the whole account ends it
     deepest = lambda path, start: (np.maximum(np.maximum.accumulate(path, axis=1), start) - path).max(axis=1)
     fall = lambda path: (1 - path / np.maximum(np.maximum.accumulate(path, axis=1), 1)).max(axis=1)
@@ -459,15 +483,17 @@ def futures(trades, per_year, seed, progress):
         falls.append(fall(account(gain[rng.integers(0, n, (step, n))])))
         reshuffled.append(fall(account(rng.permuted(np.tile(gain, (step, 1)), axis=1))))
         years.append(deepest(np.cumsum(r[rng.integers(0, n, (step, year))], axis=1), 0))
-        draw = rng.integers(0, n, (step, RUIN_TRADES))
+        draw = rng.integers(0, n, (step, round(RUIN_TRADES * share)))
         ruined += [(account(moves[draw]).min(axis=1) <= 1 - RUIN).sum() for moves in (gain, without_edge)]
     percentiles = lambda values, levels: {str(level): float(np.percentile(np.concatenate(values), level)) for level in levels}
-    return {"trades": n, "runs": FUTURES, "seed": seed, "drawdown": percentiles(falls, LEVELS), "reshuffled": percentiles(
-                reshuffled, LEVELS), "ruin": {"loss": RUIN, "trades": RUIN_TRADES, "measured": float(ruined[0] / FUTURES),
-                                              "no_edge": float(ruined[1] / FUTURES)},
+    return {"trades": len(trades), "runs": FUTURES, "seed": seed,
+            "drawdown": percentiles(falls, LEVELS), "reshuffled": percentiles(reshuffled, LEVELS),
+            "ruin": {"loss": RUIN, "trades": RUIN_TRADES, "measured": float(ruined[0] / FUTURES),
+                     "no_edge": float(ruined[1] / FUTURES)},
             "year_drawdown_r": percentiles(years, (95, 99)),
             "note": "Drawdowns are measured after each trade, so they leave out open losses. Trades are drawn one by one, but in "
-                    "real markets losses come in spells, so real drawdowns can be deeper."}
+                    "real markets losses come in spells, so real drawdowns can be deeper." + (
+                        " Trades that were open at the same time are drawn together." if share < 1 else "")}
 
 
 # ---------- what the settings and windows did ----------
@@ -616,7 +642,7 @@ def reasons_for(result, held):
             f" A strategy with no edge would look this good {times_in_100(odds)}.")
     if deflated := result["deflated"]:
         tries = ("First run on these dates, so there is nothing to correct for" if deflated["attempts"] == 1 else
-                 f"Corrected for {deflated['attempts']} versions tried on these dates")
+                 f"Corrected for {deflated['attempts']:,} versions tried on these dates")
         ok = deflated["value"] >= 0.95
         say(ok, f"{tries}: the chance that it beats luck is {deflated['value']:.0%}." + ("" if ok else " 95% is needed."))
     else:

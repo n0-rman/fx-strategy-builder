@@ -9,7 +9,7 @@ from math import sqrt
 import numpy as np
 import pandas as pd
 
-from terminal import data
+from terminal import data, metrics
 from terminal.expression import atr, change, rsi, sma
 from terminal.metrics import MARGIN, MIN_TRADES, NORMAL
 from terminal.signals import honest
@@ -20,6 +20,9 @@ PAST, FORECASTS = 480, 1000                             # bars that show which m
 CHANCES = 0, 0.2, 0.4, 0.6, 0.8, 1
 SHOULD = 0.8                                            # share of the prices that an honest range holds
 SHARED = 30                                             # days two runs must have in common to be compared
+HOLDS = ((0, "Same bar"), (1, "1 bar"), (2, "2 to 3 bars"), (4, "4 to 7 bars"), (8, "8 to 15 bars"), (16, "16 to 31 bars"),
+         (32, "32 to 63 bars"), (64, "64 bars or more"))              # (bars from entry to exit, at least; name)
+DOTS = 1000                                             # trades in the scatter of worst, best and final result
 
 
 # ---------- trades ----------
@@ -32,9 +35,7 @@ def breakdowns(trades, seed=0):
     r, rng, out = np.array([t["r"] for t in trades]), np.random.default_rng([seed, 4]), []
     for name, order in SLICES.items():
         labels = np.array([t[name.lower()] or "" for t in trades])
-        rows = [{"label": label or "Not known yet", "trades": len(x), "win_rate": float((x > 0).mean()),
-                 "expectancy_r": float(x.mean()), "total_r": float(x.sum())}
-                for label in (*order, "") if len(x := r[labels == label])]
+        rows = _rows(r, labels, (*order, ""))
         chance = _dealt_out(r[labels != ""], labels[labels != ""], rng)
         if chance is None:
             note = "Too few trades to compare."
@@ -45,6 +46,12 @@ def breakdowns(trades, seed=0):
                     "filter made from this is a new idea. Test it on dates you have not looked at.")
         out.append({"name": name, "chance": chance, "note": note, "rows": rows})
     return out
+
+
+def _rows(r, labels, order):
+    """One row for every label of `order` that has a trade."""
+    return [{"label": label or "Not known yet", "trades": len(x), "win_rate": float((x > 0).mean()),
+             "expectancy_r": float(x.mean()), "total_r": float(x.sum())} for label in order if len(x := r[labels == label])]
 
 
 def _dealt_out(r, labels, rng):
@@ -105,6 +112,96 @@ def _correlation(a, b):
     never changes."""
     with np.errstate(invalid="ignore"):
         return float(np.corrcoef(_ranks(a), b)[0, 1])
+
+
+# ---------- looking closer ----------
+
+def closer(bars, run, net):
+    """The longer look at a run of the engine, the "more" of a run result: statistics by side, growth by calendar month, results
+    by holding time, hour and reason of the exit, and each trade's worst, best and final result. `net` are its net figures."""
+    trades, days = run.trades, data.trading_days(bars.utc[run.start:run.start + len(run.equity)])
+    start, closes = float(run.equity[0]), metrics.day_ends(days, run.equity)
+    months = _months(start, *closes) if trades else []
+    r, held = np.array([t.net / t.risk for t in trades]), np.array([t.exit_bar - t.entry_bar for t in trades], int)
+    hour = bars.utc[[t.exit_bar for t in trades]] % data.DAY // data.HOUR
+    hours = np.array([f"{h:02d}:00" for h in hour], str)
+    hold = np.array([name for _, name in HOLDS])[np.searchsorted([least for least, _ in HOLDS], held, side="right") - 1]
+    reason = np.array([t.reason for t in trades], str)
+    dots = np.linspace(0, len(trades) - 1, min(len(trades), DOTS)).round().astype(int)
+    return {"stats": _stats(trades, r, held, run.equity, closes[1], months, net),
+            "months": {"years": months},
+            "by": {"hold": _rows(r, hold, [name for _, name in HOLDS]), "exit_hour": _rows(r, hours, sorted(set(hours))),
+                   "reason": _rows(r, reason, sorted(set(reason)))},
+            "scatter": [[trades[i].mae, trades[i].mfe, trades[i].r] for i in dots]}
+
+
+def _months(start, days, values):
+    """The growth of the account in each calendar month and year of its trading days, None where it has none."""
+    month = days.astype("datetime64[D]").astype("datetime64[M]").astype(int)          # months since January 1970
+
+    def growth(period):
+        last = np.flatnonzero(np.diff(period, append=period[-1:] + 1))
+        return {int(k): float(x) if np.isfinite(x) else None
+                for k, x in zip(period[last], metrics.changes(start, values[last]))}
+    of_month, of_year = growth(month), growth(month // 12)
+    return [{"year": 1970 + year, "months": [of_month.get(year * 12 + k) for k in range(12)], "total": total}
+            for year, total in of_year.items()]
+
+
+def _stats(trades, r, held, equity, closes, months, net):
+    """Rows of {name, kind, all, long, short}; long and short are None for figures of the whole account."""
+    money, side = np.array([t.net for t in trades], float), np.array([t.side for t in trades])
+    columns = []
+    for chosen in (side != 0, side > 0, side < 0):
+        cash, x, bars = money[chosen], r[chosen], held[chosen]
+        won, lost = cash[cash > 0], cash[cash < 0]
+        of_r = metrics.of_trades(x)
+        few = isinstance(of_r["win_rate"], str)                         # the same minimum of trades as the figures
+        average, win, loss = [None] * 3 if few else [float(values.mean()) for values in (cash, won, lost)]
+        columns.append([
+            ("Trades", "count", len(x)), ("Won", "share", None if few else of_r["win_rate"]),
+            ("Gross profit", "money", float(won.sum())), ("Gross loss", "money", float(lost.sum())),
+            ("Net profit", "money", float(cash.sum())), ("Profit factor", "ratio", None if few else of_r["profit_factor"]),
+            ("Average trade", "money", average), ("Average win", "money", win), ("Average loss", "money", loss),
+            ("Largest win", "money", float(won.max()) if len(won) else None),
+            ("Largest loss", "money", float(lost.min()) if len(lost) else None),
+            ("Longest run of wins", "count", metrics.longest(x > 0)), ("Longest run of losses", "count", of_r["losing_streak"]),
+            ("Average time in a trade", "bars", float(bars.mean()) if len(x) else None),
+            ("Longest time in a trade", "bars", int(bars.max()) if len(x) else None)])
+    rows = [{"name": name, "kind": kind, "all": every, "long": long, "short": short}
+            for (name, kind, every), (_, _, long), (_, _, short) in zip(*columns)]
+    profit, account = float(money.sum()), np.concatenate([equity[:1], closes])
+    fall, days, enough = float((np.maximum.accumulate(equity) - equity).max()), np.diff(account), len(r) >= MIN_TRADES
+    moved = [x for year in months for x in year["months"] if x is not None]
+    spread = float(r.std(ddof=1)) if enough else 0.0
+    whole = [("Profit per day", "money", profit / len(days) if len(days) else None),
+             ("Recovery factor", "ratio", profit / fall if enough and fall > 0 else None),
+             ("System quality number", "ratio", float(r.mean()) / spread * sqrt(len(r)) if spread > 1e-12 else None),
+             ("Z-score of runs", "ratio", _runs(r)),
+             ("R² of the account against a straight line", "ratio", _straightness(closes) if enough else None),
+             ("Longest time without a new high", "days", net["drawdown_days"]),
+             ("Months in profit", "share", sum(x > 0 for x in moved) / len(moved) if moved else None),
+             ("Largest loss in a day", "money", float(days.min()) if len(days) and days.min() < 0 else None)]
+    return rows + [{"name": name, "kind": kind, "all": value, "long": None, "short": None} for name, kind, value in whole]
+
+
+def _runs(r):
+    """Wald and Wolfowitz: how many standard errors the number of runs of wins and losses lies above what random order gives.
+    Below zero, like follows like; above, they take turns. Trades that ended even are left out."""
+    won = r[r != 0] > 0
+    n, wins = len(won), int(won.sum())
+    if n < MIN_TRADES or min(wins, n - wins) < metrics.MIN_SIDE:
+        return None
+    twice = 2 * wins * (n - wins)
+    runs = 1 + int((won[1:] != won[:-1]).sum())
+    return (runs - twice / n - 1) / sqrt(twice * (twice - n) / (n * n * (n - 1)))
+
+
+def _straightness(account):
+    """R² of the account against time: 1 is a straight line. None if it never moved."""
+    if account.min() == account.max():
+        return None
+    return float(np.corrcoef(np.arange(len(account)), account)[0, 1] ** 2)
 
 
 # ---------- Kronos ----------

@@ -27,7 +27,7 @@ LEVELS = "50 75 90 95 99"
 EXTRA = "daily", "until"                                # for the store, not for the page
 CONTRACT = {                                            # the run result of docs/architecture.md, without what the API adds
     "": "strategy basis windows funnel figures why costs counts curve trades heatmap monte_carlo baselines stress deflated "
-        "holdout breakdowns features verdict warnings",
+        "holdout breakdowns features more verdict warnings",
     "strategy": "name text uses_kronos defaults params used",
     "windows": "first_unseen months note list", "windows.list": "train test params note trades total_r expectancy_r",
     "funnel": "rule fired parts", "funnel.parts": "text true", "figures": "net gross", "figures.net": FIGURES,
@@ -578,7 +578,8 @@ def test_monte_carlo_matches_the_review():
     """The review's table: at 1% risk and 0.10 R costs, 2 R targets fall 30% below the start within 500 trades in 31% of runs
     without an edge and in 3.5% with +0.10 R."""
     def trades(wins, n=300):
-        return [SimpleNamespace(r=r, net=r * 100, balance=10_000, risk=100) for r in [1.9] * wins + [-1.1] * (n - wins)]
+        return [SimpleNamespace(r=r, net=r * 100, balance=10_000, risk=100, entry_bar=i, exit_bar=i)
+                for i, r in enumerate([1.9] * wins + [-1.1] * (n - wins))]
 
     none = futures(trades(110), 100, 0, lambda *_: None)                  # 110 x 1.9 = 190 x 1.1
     assert none["ruin"] == {"loss": 0.3, "trades": 500, "measured": pytest.approx(0.31, abs=0.03),
