@@ -310,7 +310,8 @@ class Api:
                 raise Refused("A run is still going. Wait for it to finish or cancel it.", 409)
             work = plan(body)                           # whatever can be refused is refused before the page moves on
             job = self.job = Job(body["kind"])
-        threading.Thread(target=self.work, args=(job, work), daemon=True).start()
+        self.worker = threading.Thread(target=self.work, args=(job, work), daemon=True)
+        self.worker.start()
         return {"id": job.id}
 
     def work(self, job, work):
@@ -335,6 +336,12 @@ class Api:
         self.watch(_, key)
         self.job.stop.set()
         return self.job.view()
+
+    def close(self, seconds=10):
+        """Cancels the job before the server ends, so that a search keeps what it found and its tries count."""
+        if self.job and self.job.state == "running":
+            self.job.stop.set()
+            self.worker.join(seconds)
 
     def plan_study(self, body):
         return partial(self.study, self.asked(body))

@@ -15,7 +15,7 @@ Optional settings (environment variables):
     FX_DEVICE=mps                                mps / cuda:0 / cpu (default: automatic)
     PORT=8000
 """
-import json, os, threading, traceback
+import json, os, signal, threading, traceback
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -190,9 +190,11 @@ def main():
     kronos = load_kronos(MODEL_ID, TOKENIZER_ID, DEVICE)
     api = Api(kronos, LOCK)
     print(f"Model ready on {next(kronos[0].parameters()).device}.\nOpen http://localhost:{PORT}  (Ctrl+C to stop)", flush=True)
+    signal.signal(signal.SIGTERM, signal.default_int_handler)      # `kill` ends it like Ctrl+C
     try:
         Server(PORT).serve_forever()
     except KeyboardInterrupt:
+        api.close()
         print("\nStopped.")
 
 

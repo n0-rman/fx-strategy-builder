@@ -1,5 +1,5 @@
 """The lab: what it finds, what it must not claim, and that the locked prices reach none of it. All prices are invented."""
-import shutil, threading
+import shutil, threading, time
 from collections import Counter
 from dataclasses import replace
 
@@ -392,6 +392,16 @@ def test_a_workflow_from_a_search_to_the_collection(api):
     assert ranks == sorted(ranks, reverse=True) and {one["source"] for one in kept} <= {"found", "tuned"}
     assert run["tried"] > 12 and api.store.tried("EURUSD", 0, 10**6) == run["tried"]           # what tuning tried counts too
     assert api.store.shown("GBPUSD")[1] == run["id"]
+
+
+def test_a_search_survives_the_end_of_the_server(api):
+    data = post(api, "datasets", **TRENDS)["id"]
+    post(api, "jobs", kind="search", dataset=data, template=AVERAGES, tries=1_000_000, minutes=5)
+    while api.job.done < 3:
+        time.sleep(0.01)
+    api.close()
+    run = get(api, f"runs/{api.job.run}")
+    assert api.job.state == "cancelled" and run["tried"] >= 3 and api.store.tried("EURUSD", 0, 10**6) == run["tried"]
 
 
 def test_a_cancelled_workflow_keeps_the_last_finished_stage(market):
