@@ -458,6 +458,8 @@ def test_the_collection(api):
     ({"action": "add", "strategy": {"text": CROSS}, "source": ["found"]}, "`source`", 400),
     ({"action": "import", "entries": {}}, "`entries`", 400), ({"action": "import", "entries": [1]}, "`entries`", 400),
     ({"action": "import", "entries": [{"name": "a", "text": CROSS}, {"name": "b", "text": "import os"}]}, "b", 400),
+    ({"action": "import", "entries": [{"name": "a", "text": CROSS}, {"name": "b", "text": CROSS.replace("40, 20", "5000, 4980")}
+                                      ]}, "too few", 400),
     ({"action": "import", "entries": [{"name": "a"}]}, "must be text", 400),
     ({"action": "import", "entries": [{"name": "x" * 81, "text": CROSS}]}, "1 to 80 letters", 400),
     ({"action": "remove", "ids": "all"}, "'ids' must be a list", 400),

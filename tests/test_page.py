@@ -679,7 +679,7 @@ def test_paper_trading_from_start_to_stop(page, later):
     page.click("#back")
     assert where(page) == first
     session, = [s for s in sessions() if s["state"] != "stopped"]
-    trades, still = session["trades"], [session["open"]]
+    trades, still = session["trades"], session["open"]
     assert len(trades) > 30 and line(page) == f"Paper: bollinger_fade Running, fall now {session['fall']:.2f} R Stop"
     figures = {row[0]: row[1:] for row in table(page, "Paper and backtest")}
     assert figures["Trades"] == [str(len(trades)), str(len(run["trades"]))]

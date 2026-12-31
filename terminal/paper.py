@@ -118,14 +118,14 @@ def replay(session, bars, strategy, kronos, costs, sizing, equity, used, limits)
         if period["to"]:
             state = "stopped"
     found = {"state": state, "fall": fall, "events": events, "last": int(bars.time[-1]), "ended": int(bars.utc[-1]) + bars.step,
-             "figures": None, "why": {}, "curve": None, "trades": [], "open": None}
+             "figures": None, "why": {}, "curve": None, "trades": [], "open": []}
     if first == n:
         return found
 
     stretch = validate.Stretch(first, n, used, allowed())
     run = validate.trade_through(bars, [stretch], costs, sizing, equity)
     closed = [t for t in run.trades if t.reason != "end"]
-    still = run.trades[len(closed):]                    # the trade that is open now, if there is one
+    still = run.trades[len(closed):]                    # the trades that are open now
     for t in closed:
         own = signals.exit_long if t.side == 1 else signals.exit_short
         if t.reason == "signal" and not own[t.exit_bar - 1]:
@@ -136,7 +136,7 @@ def replay(session, bars, strategy, kronos, costs, sizing, equity, used, limits)
     net, gross = metrics.figures(closed, days, run.equity), metrics.figures(closed, days, run.gross_equity, gross=True)
     why = gross.pop("why") | net.pop("why")
     return found | {"figures": {"net": net, "gross": gross}, "why": why, "curve": validate.curve(days, run),
-                    "trades": rows[:len(closed)], "open": rows[-1] if still else None}
+                    "trades": rows[:len(closed)], "open": rows[len(closed):]}
 
 
 def kept(before, after):

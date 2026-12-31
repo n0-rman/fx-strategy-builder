@@ -1,8 +1,9 @@
 /* INPUT of both tools: the price file on the server, the strategy, costs and size. The page script reads the file and keeps it in `draft`. */
-import {OFFLINE, about, api, bars, count, day, html, lbl, num, remember, remembered, when, whole} from './common.js';
+import {OFFLINE, about, api, bars, count, day, download, html, lbl, num, period, remember, remembered, when, whole} from './common.js';
+import {EMPTY, learn, mark, reach, show} from './editor.js';
 
 const FIELDS = ['spread', 'slippage', 'commission', 'funding_long', 'funding_short', 'equity', 'vol_target', 'max_leverage'];
-const edits = {};                                    /* changed strategy texts by file, so that choosing another one loses nothing */
+const edits = {};                                    /* changed strategy texts by file, so that neither another choice nor a reload loses them */
 const stored = new Map();                            /* price files by their id on the server; the same id is always the same object */
 let setup = {strategies: [], instruments: {}, datasets: []};
 let data = null;                                     /* what the server says about the price file: id, symbol, step, clock, quality */
@@ -84,6 +85,7 @@ function keep(reply) {
   remember('fx_data', reply.id);
   setup.datasets = [reply, ...setup.datasets.filter(d => d.id !== reply.id)];
   listStored();
+  dispatchEvent(new Event('using'));
   $('#stored-as').innerHTML = html`<p class="small">${reply.symbol} ${lbl(reply.step / 60)}, ${day(reply.first)} to ${day(reply.last)}, clock ${reply.clock}.</p>${quality(reply.quality)}`;
   check();
 }
@@ -104,6 +106,7 @@ function listStored() {
   $('#stored').value = data?.id || '';
 }
 export const current = () => data?.id;
+export const files = () => setup.datasets;
 export function listed(list) {                       /* the price files the server has now; the one in use may have been removed */
   setup.datasets = list;
   if (data && !list.some(d => d.id === data.id)) {
@@ -144,17 +147,41 @@ export async function reuse(id) {                    /* a price file the server 
 /* ---------- strategy ---------- */
 const chosen = () => setup.strategies.find(s => s.file === $('#strategy').value);
 const asked = s => s.file.endsWith('.py') ? {file: s.file} : {text: $('#yaml').value};
+let mode = remembered('fx_mode') || 'form';          /* how a strategy is shown: "form" or "text" */
 
 function choose() {
-  const s = chosen(), python = s?.file.endsWith('.py'), changed = s && edits[s.file] !== undefined && edits[s.file] !== s.text;
-  $('#yaml').hidden = !s || s.text === undefined;
+  const s = chosen(), python = s?.file.endsWith('.py'), written = s && s.text !== undefined && !python, form = written && mode === 'form';
+  const changed = s && edits[s.file] !== undefined && edits[s.file] !== s.text;
   if (s) $('#yaml').value = edits[s.file] ?? s.text ?? '';
   $('#yaml').readOnly = !!python;
+  $('#yaml').hidden = !s || s.text === undefined || form;
+  $('#form').hidden = $('#steps').hidden = !form;
+  $('#how').hidden = $('#save').hidden = $('#collect').hidden = !written;
+  $$('#how [data-mode]').forEach(b => { b.ariaPressed = b.dataset.mode === mode; });
   $('#about').innerHTML = !s ? 'There are no strategies. Put a YAML or Python file into the folder "strategies", then reload this page.'
     : python ? html`Runs from strategies/${s.file}. Change the file, then reload this page.`
-      : changed ? html`Changed here only. The file in strategies/ stays as it is. <button class="link" id="undo">Undo my changes</button>`
-        : 'You can change the text. The file in strategies/ stays as it is.';
+      : s.own ? 'This one is only in this browser tab. Save it to keep it.'
+        : changed ? html`Changed here only. The file in strategies/ stays as it is. <button class="link" id="undo">Undo my changes</button>`
+          : 'What you change here leaves the file in strategies/ as it is.';
+  if (form) show(s.file, $('#yaml').value);
   check();
+}
+function write(text) {                               /* the chosen strategy has another text now */
+  edits[chosen().file] = text;
+  remember('fx_edits', JSON.stringify(edits));
+  $('#saved').hidden = true;
+}
+function listStrategies(file) {
+  $('#strategy').innerHTML = html`${setup.strategies.map(s => html`<option value="${s.file}">${s.name || s.file}${s.error ? ' (has an error)' : s.file.endsWith('.py') ? ' (Python)' : ''}</option>`)}`;
+  $('#strategy').value = file;
+}
+export function own(text, name) {                           /* one without a file in strategies/: new, opened, or from an earlier run */
+  let file = name;
+  for (let n = 2; setup.strategies.some(s => s.file === file); n++) file = `${name} ${n}`;
+  setup.strategies.push({file, name, text, own: true});
+  listStrategies(file);
+  write(text);
+  choose();
 }
 async function check() {                             /* true when the strategy can run; says what is wrong, or how long it takes */
   const s = chosen(), mine = ++asks;
@@ -163,6 +190,7 @@ async function check() {                             /* true when the strategy c
   if (s.text === undefined) { problems(new Error(s.error)); return false; }
   try {
     const reply = await api('check', {strategy: asked(s), dataset: data?.id});
+    if (mine === asks && s.own && reply.name !== s.name) { s.name = reply.name; listStrategies(s.file); }
     if (mine === asks) $('#plan').textContent = reply.forecasts ? `Asks Kronos up to ${whole(reply.forecasts)} times: ${about(reply.seconds)} the first time, seconds after that.` : '';
     return true;
   } catch (e) {
@@ -172,7 +200,8 @@ async function check() {                             /* true when the strategy c
 }
 function problems(e) {
   const list = e.problems?.length ? e.problems : [{message: e.message}];
-  $('#problems').innerHTML = html`<ul class="checks">${list.map(p => html`<li class="no"><b>fix</b><span>${p.line ? html`<button class="link" data-line="${p.line}">${problem(p)}</button>` : problem(p)}</span></li>`)}</ul>`;
+  $('#problems').innerHTML = html`<ul class="checks">${list.map(p => html`<li class="no"><b>fix</b><span>${p.line ? html`<button class="link" data-line="${p.line}" data-where="${p.where}">${problem(p)}</button>` : problem(p)}</span></li>`)}</ul>`;
+  if (!$('#form').hidden) mark(list);
 }
 export const problem = p => [p.line && 'line ' + p.line, p.where].filter(Boolean).join(', ') + (p.line || p.where ? ': ' : '') + p.message;
 function selectLine(n) {
@@ -180,9 +209,24 @@ function selectLine(n) {
   text.focus();
   text.setSelectionRange(from, from + (text.value.split('\n')[n - 1] || '').length);
 }
+async function collect() {                           /* tries the strategy on the prices and keeps it in the collection */
+  const wish = await ready(), say = text => Object.assign($('#saved'), {innerHTML: text, hidden: false});
+  if (!wish) return;
+  say('Trying it on the prices, then saving it ...');
+  try {
+    await api('collection', {...wish.body, action: 'add'});
+    say('Saved. <a href="#/collection">Open the collection</a>');
+    dispatchEvent(new Event('collection'));
+  } catch (e) { $('#saved').hidden = true; refuse(e); }
+}
+async function indicators() {                        /* those in the rules, for the chart of the workspace */
+  const wish = await ready();
+  if (!wish) return;
+  try { dispatchEvent(new CustomEvent('lines', {detail: {...await api(`datasets/${wish.body.dataset}/lines`, wish.body), title: wish.title}})); } catch (e) { refuse(e); }
+}
 
 /* ---------- everything together ---------- */
-const amount = text => num_(/^\s*0/.test(text) ? text : text.replace(/[.,\s](?=\d{3}(\D|$))/g, ''));      /* 10,000 and 10.000 are ten thousand */
+export const amount = text => num_(/^\s*0/.test(text) ? text : text.replace(/[.,\s](?=\d{3}(\D|$))/g, ''));      /* 10,000 and 10.000 are ten thousand */
 const value = name => (['equity', 'commission'].includes(name) ? amount : num_)($('#' + name).value);
 
 /* The inputs of a tool as text: the workspace compares it with what a forecast or a run was made with. */
@@ -211,23 +255,39 @@ export async function ready() {
   for (const name of FIELDS) if (!Number.isFinite(value(name))) return fault(name, 'Write a number, for example ' + ($('#' + name).defaultValue || num(setup.instruments[data.symbol]?.[name] ?? 1, 1)) + '.');
   if (!await check()) return ($('#problems button') || $('#yaml:not([hidden])') || $('#strategy')).focus();
   if (mine !== data) return ready();                 /* another price file came in while the strategy was checked */
+  return {title: draft.file.title + ', ' + s.name, body: {kind: 'study', strategy: asked(s), ...terms()}};
+}
+const fileSpread = () => !$('#own').hidden && $('#file_spread').checked;
+function terms() {                                   /* what a job needs besides a strategy */
   const take = names => Object.fromEntries(names.map(name => [name, value(name)]));
   return {
-    title: draft.file.title + ', ' + s.name,
-    body: {
-      kind: 'study', dataset: data.id, strategy: asked(s), equity: value('equity'),
-      costs: {...setup.instruments[data.symbol], ...take(FIELDS.slice(0, 5)), file_spread: !$('#own').hidden && $('#file_spread').checked},
-      sizing: {kind: $('#kind').value, max_leverage: value('max_leverage'), ...$('#kind').value === 'volatility' && {vol_target: value('vol_target') / 100}},
-    },
+    dataset: data.id, equity: value('equity'),
+    costs: {...setup.instruments[data.symbol], ...take(FIELDS.slice(0, 5)), file_spread: fileSpread()},
+    sizing: {kind: $('#kind').value, max_leverage: value('max_leverage'), ...$('#kind').value === 'volatility' && {vol_target: value('vol_target') / 100}},
   };
 }
+/* The same for a tool that has no fields for it: it says in one line what it uses, and what is missing is an error. */
+export async function given() {
+  await sending;
+  if (!data) throw new Error('Choose a price file in the inputs of the Backtester first.');
+  if (!FIELDS.every(name => Number.isFinite(value(name)))) throw new Error('One of the costs is not a number. Correct it in the inputs of the Backtester.');
+  return terms();
+}
+export function using() {
+  const link = text => html`<a href="#/backtester/inputs">${text}</a>`, typed = name => $('#' + name).value;
+  if (!data) return html`<p class="notice">No price file is in use. ${link('Choose one in the inputs of the Backtester')}.</p>`;
+  return html`<p class="small mut">Uses ${data.symbol} ${lbl(data.step / 60)}, ${period(data.first, data.last)}, spread ${fileSpread() ? 'from the file' : typed('spread') + ' pips'}, slippage ${typed('slippage')} pips,
+    commission ${typed('commission')}, an account of ${typed('equity')}, trades sized by ${typed('kind')}. ${link('Change this')}</p>`;
+}
 
-/* Fills the page with the inputs of an earlier run. */
-export async function adopt(run) {
-  const {spec} = run, s = ['file', 'name'].map(key => setup.strategies.find(x => x[key] === spec.strategy[key])).find(Boolean) || setup.strategies.find(x => !x.file.endsWith('.py'));
-  if (s && !s.file.endsWith('.py')) edits[s.file] = spec.strategy.text;
-  $('#strategy').value = s?.file || '';
-  choose();
+/* Fills the page with the inputs of an earlier run, perhaps with another text of its strategy. */
+export async function adopt(run, text = run.spec.strategy.text) {
+  const {spec} = run, s = ['file', 'name'].map(key => setup.strategies.find(x => x[key] === spec.strategy[key])).find(Boolean);
+  if (s) {
+    $('#strategy').value = s.file;
+    if (!s.file.endsWith('.py')) write(text);
+    choose();
+  } else own(text, spec.strategy.name);
   await reuse(spec.dataset);
   fill({...spec.costs, equity: spec.equity, max_leverage: spec.sizing.max_leverage, vol_target: +(spec.sizing.vol_target * 100).toFixed(4)});
   $('#kind').value = spec.sizing.kind;
@@ -255,9 +315,10 @@ export async function start() {
     $('#about').textContent = '';                    /* nobody knows yet whether there are strategies */
     return;
   }
-  const before = $('#strategy').value || setup.strategies.find(s => !s.error)?.file || '';
-  $('#strategy').innerHTML = html`${setup.strategies.map(s => html`<option value="${s.file}">${s.name || s.file}${s.error ? ' (has an error)' : s.file.endsWith('.py') ? ' (Python)' : ''}</option>`)}`;
-  $('#strategy').value = before;
+  try { Object.assign(edits, JSON.parse(remembered('fx_edits'))); } catch { /* not written by this page */ }
+  for (const [file, text] of Object.entries(edits)) if (!setup.strategies.some(s => s.file === file)) setup.strategies.push({file, name: file, text, own: true});
+  learn(setup.language, setup.manage, text => { write(text); choose(); });
+  listStrategies($('#strategy').value || setup.strategies.find(s => !s.error)?.file || '');
   $('#symbol').innerHTML = html`<option value="">Choose</option>${Object.keys(setup.instruments).map(s => html`<option>${s}</option>`)}`;
   fill(Object.values(setup.instruments)[0] || {});
   defaults(kept());
@@ -279,12 +340,27 @@ $('#stored-as').onclick = e => {
 };
 $('#strategy').onchange = choose;
 $('#yaml').oninput = () => {
-  edits[chosen().file] = $('#yaml').value;
+  write($('#yaml').value);
   clearTimeout(choose.later);
   choose.later = setTimeout(check, 500);
 };
 $('#yaml').onchange = choose;
-$('#about').onclick = e => { if (e.target.id === 'undo') { delete edits[chosen().file]; choose(); $('#yaml').focus(); } };
-$('#problems').onclick = e => e.target.dataset.line && selectLine(+e.target.dataset.line);
+$('#about').onclick = e => { if (e.target.id === 'undo') { write(chosen().text); choose(); $('#strategy').focus(); } };
+$('#problems').onclick = e => e.target.dataset.line && ($('#form').hidden ? selectLine(+e.target.dataset.line) : reach(e.target.dataset.where));
+$('#how').onclick = e => {
+  if (!e.target.dataset.mode) return;
+  mode = e.target.dataset.mode;
+  remember('fx_mode', mode);
+  choose();
+};
+$('#fresh').onclick = () => own(EMPTY, 'New strategy');
+$('#yaml-file').onchange = async e => {
+  const [file] = e.target.files, text = await file.text();
+  e.target.value = '';
+  own(text.replace(/^\ufeff/, ''), file.name.replace(/\.ya?ml$/i, ''));
+};
+$('#save').onclick = () => download(chosen().file.replace(/\.ya?ml$/i, '') + '.yaml', $('#yaml').value, 'text/yaml');
+$('#collect').onclick = collect;
+$('#lines').onclick = indicators;
 $('#kind').onchange = e => { $('#steady').hidden = e.target.value !== 'volatility'; };
 FIELDS.forEach(name => { $('#' + name).oninput = () => clear(name); });

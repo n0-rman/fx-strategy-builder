@@ -120,7 +120,7 @@ def test_a_price_file_is_looked_at_saved_cut_used_and_taken_off(page, prices):
     assert "300" in page.js("$('[data-view=data] tr.on').textContent")
 
     page.click("[data-use]")
-    page.until("$('#said')?.textContent.includes('All tools')")
+    page.until("$('#file-said')?.textContent.includes('All tools')")
     assert page.js("$('[data-view=data] tr.on small')?.textContent") == "in use"
     assert page.js("draft.file.step") == 60
     assert page.errors() == []
@@ -142,7 +142,7 @@ def test_a_price_file_a_run_needs_stays_and_says_why(page, prices):
     data(page)
     page.click("[data-remove]")
     page.click("[data-yes]")
-    page.until("$('#said')?.textContent.includes('so it stays')")
+    page.until("$('#file-said')?.textContent.includes('so it stays')")
     assert page.js(ROWS) == 1
     assert all("409" in e for e in page.errors())
 

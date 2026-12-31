@@ -1,5 +1,5 @@
 /* DATA: the price files the server keeps, what is in each, and copies and parts of them. */
-import {NONE, api, bars, change, count, day, html, lbl, num, scrollBoxes, span, table, when, whole} from './common.js';
+import {NONE, api, bars, change, count, day, download, html, lbl, num, scrollBoxes, span, table, when, whole} from './common.js';
 import {current, listed, quality, reuse} from './inputs.js';
 
 const body = $('[data-view=data] .body');
@@ -41,7 +41,7 @@ async function draw(focus) {
     <section class="pane stack" aria-labelledby="h-file">
       <h2 id="h-file">${name(d)}</h2><p class="small mut">${d.name}</p>
       <div class="row" id="acts"><button class="btn" data-use>Use it</button><button class="btn ghost" data-remove>Remove</button></div>
-      <p id="said" role="status"></p>
+      <p id="file-said" role="status"></p>
       ${quality(d.quality)}
       <div class="sets">${facts.groups.filter(g => g.name !== 'quality').map(g =>
         html`<div>${table(html`<b>${g.name[0].toUpperCase() + g.name.slice(1)}</b>`, [], g.rows.map(([label, value, unit]) => [label, written(value, unit)]))}</div>`)}</div>
@@ -72,9 +72,7 @@ const say = (where, text) => Object.assign($(where), {textContent: text, classNa
 
 async function save(d, step) {
   const rows = (await bars(d.id, step)).map(b => [when(b.time), b.open, b.high, b.low, b.close, b.volume].join(','));
-  const url = URL.createObjectURL(new Blob([['time,open,high,low,close,volume', ...rows, ''].join('\n')], {type: 'text/csv'}));
-  Object.assign(document.createElement('a'), {href: url, download: `${d.symbol}_${lbl(step / 60)}_${day(d.first)}_${day(d.last)}.csv`}).click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  download(`${d.symbol}_${lbl(step / 60)}_${day(d.first)}_${day(d.last)}.csv`, ['time,open,high,low,close,volume', ...rows, ''].join('\n'), 'text/csv');
 }
 
 body.onclick = async e => {
@@ -91,7 +89,7 @@ body.onclick = async e => {
     if (has('use')) {
       await reuse(d.id);
       await draw();
-      Object.assign($('#said'), {textContent: 'All tools now use these prices.', className: ''});
+      Object.assign($('#file-said'), {textContent: 'All tools now use these prices.', className: ''});
     }
     if (has('csv')) await save(d, +$('#csv-step').value);
     if (has('yes')) {
@@ -101,7 +99,7 @@ body.onclick = async e => {
     }
   } catch (error) {
     if (has('yes')) await draw();                    /* back to the buttons, with the reason below them */
-    say('#said', error.message);
+    say('#file-said', error.message);
   }
 };
 

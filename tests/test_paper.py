@@ -86,7 +86,7 @@ def test_a_bar_that_opens_at_the_very_moment_of_the_start_counts():
 
 def test_before_the_first_bar_there_is_nothing_to_say():
     result = replay(paper.start(NEW, before(160)), market(), Told(long=range(160)))
-    assert (result["state"], result["figures"], result["trades"], result["open"]) == ("waiting", None, [], None)
+    assert (result["state"], result["figures"], result["trades"], result["open"]) == ("waiting", None, [], [])
     assert result["ended"] == MONDAY + 160 * HOUR
 
 
@@ -99,14 +99,14 @@ def test_a_stop_closes_the_open_trade_at_the_next_price():
     assert (trade["exit"], trade["net"], trade["r"], trade["reason"]) == (
         pytest.approx(1.1010), pytest.approx(45), pytest.approx(0.45), "hand")
     assert trade["exit_time"] == MONDAY + 2 * HOUR + 106 * HOUR
-    assert (result["state"], result["open"], result["curve"]["net"][-1]) == ("stopped", None, pytest.approx(10_045))
+    assert (result["state"], result["open"], result["curve"]["net"][-1]) == ("stopped", [], pytest.approx(10_045))
 
 
 def test_a_trade_that_was_open_at_the_stop_waits_for_its_price():
     session, strategy = paper.stop(paper.start(NEW, before(100)), before(106)), Told(long=(100,))
     known = market(prices={106: 1.1010})
     waiting = replay(session, known.cut(104), strategy)
-    assert (waiting["state"], waiting["trades"], waiting["open"]["reason"]) == ("stopped", [], "end")
+    assert (waiting["state"], waiting["trades"], [t["reason"] for t in waiting["open"]]) == ("stopped", [], ["end"])
     assert replay(session, known.cut(106), strategy)["open"] and not replay(session, known.cut(107), strategy)["open"]
 
 
@@ -219,7 +219,7 @@ def test_the_open_trade_is_shown_and_not_counted():
     would cost 1.00 of slippage and 1.50 more, which leaves 45.00 or 0.45 R."""
     costs = replace(COSTS, slippage=0.2, commission=3.0)
     result = replay(paper.start(NEW, before(100)), market(104, prices={103: 1.1011}), Told(long=(100,)), costs=costs)
-    assert (result["open"]["net"], result["open"]["r"]) == (pytest.approx(45), pytest.approx(0.45))
+    assert (result["open"][0]["net"], result["open"][0]["r"]) == (pytest.approx(45), pytest.approx(0.45))
     assert result["curve"]["net"][-1] == pytest.approx(10_047.5) and result["curve"]["gross"][-1] == pytest.approx(10_055)
     assert (result["trades"], result["figures"]["net"]["trades"], result["fall"]) == ([], 0, 0)
 

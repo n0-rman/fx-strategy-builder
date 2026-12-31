@@ -641,7 +641,7 @@ def test_paper_trading_goes_on_where_the_backtest_ended(api, root):
                      Sizing(**spec["sizing"]), spec["equity"], KNOWN + 10).trades
     closed, still = [t for t in alone if t.reason != "end"], [t for t in alone if t.reason == "end"]
     assert [t["net"] for t in session["trades"]] == pytest.approx([t.net for t in closed]) and len(closed) > 20 and still
-    assert session["open"]["r"] == pytest.approx(still[0].r) and session["figures"]["net"]["trades"] == len(closed)
+    assert session["open"][0]["r"] == pytest.approx(still[0].r) and session["figures"]["net"]["trades"] == len(closed)
     assert (session["name"], session["symbol"], session["step"], session["error"]) == ("cross", "EURUSD", HOUR, None)
     assert session["limits"] == run["monte_carlo"]["year_drawdown_r"] and session["last"] == columns["time"][n - 1]
     assert session["ended"] == columns["time"][n - 1] + HOUR and session["age"] == api.now() - session["ended"]

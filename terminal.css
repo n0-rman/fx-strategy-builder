@@ -217,7 +217,59 @@ progress::-webkit-progress-bar{background:var(--bg)}progress::-webkit-progress-v
 
 /* Data: the price file that is looked at, in the list of all of them */
 .data tr.on{background:var(--soft);font-weight:700}
-@media(min-width:768px){:is([data-view=data],[data-view=settings]) .cols{grid-template-columns:repeat(2,minmax(0,1fr))}}      /* two panes, so two columns */
+@media(min-width:768px){:is([data-view=data],[data-view=settings],[data-view=generator],[data-view=portfolio]) .cols{grid-template-columns:repeat(2,minmax(0,1fr))}}      /* two panes, so two columns */
+
+/* the form of a strategy: small controls in a row that reads like a sentence, a hairline below each condition */
+#files .link{display:inline-flex;align-items:center}#files .link:focus-within{outline:2px solid var(--fg);outline-offset:2px}
+#files,#steps{gap:0 var(--s3)}#how{justify-content:space-between}#steps :disabled{opacity:.35;cursor:not-allowed}
+#files+#saved{margin-top:0}
+#form{font-size:var(--t2)}
+#form section{margin-top:var(--s4);padding-top:var(--s3);border-top:1px solid var(--line)}#form section>h3{margin-bottom:var(--s2)}#form section>.small{padding-top:var(--s2)}
+#form section .row>p{flex:1 1 auto}#form [data-key^=exit]{margin-top:var(--s3)}
+#form :is(input,select){width:auto;max-width:100%;min-height:var(--tap);padding:0 .4rem;font-size:inherit;background:var(--soft);border:0;border-bottom:1px solid var(--ctl)}
+#form ol{margin:0;padding:0;list-style:none}#form li{padding:var(--s1) 0;border-bottom:1px solid var(--line)}
+#form .cond{display:flex;flex-wrap:wrap;gap:var(--s1) var(--s2);align-items:center}#form .one{display:flex;gap:var(--s2)}#form .one .cond{flex:1}
+#form :is(.part,.num){display:inline-flex;flex-wrap:wrap;gap:var(--s1) var(--s2);align-items:center}
+#form .num{gap:0 .35rem}#form .num .link,#form .param .link,#form li .link{font-size:var(--t1);color:var(--mut)}#form .link:hover{color:var(--fg)}
+#form .own{flex:1 1 12rem}
+#form .word{min-height:var(--tap);padding:0 .4rem;font-size:inherit;font-weight:700;line-height:inherit;background:none;border:0;border-bottom:1px solid var(--fg);cursor:pointer}#form .word:hover{background:var(--soft)}
+#form .why{padding:var(--s1) 0 var(--s2)}
+#form .line{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,5fr);gap:0 var(--s3);padding:var(--s1) 0;border-bottom:1px solid var(--line)}
+#form .line>:first-child{align-self:start;display:flex;align-items:center;min-height:var(--tap)}#form #its-name{width:100%}#form>.line{padding:0;border:0}
+#form .param{padding:var(--s1) 0 var(--s2);border-bottom:1px solid var(--line)}
+#form .param .cond{display:inline-flex;margin-right:var(--s3)}
+#form .range{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--s2)}#form .range label{font-size:var(--t1);color:var(--mut)}#form .range input{display:block;width:100%;font-size:var(--t2);color:var(--fg)}
+#form .choose{margin:var(--s2) 0;padding:var(--s2) var(--s3) var(--s3);border:1px solid var(--fg)}#form [type=search]{flex:1}#form .choose .seg{margin-top:var(--s2);font-size:var(--t1)}
+.menu{max-height:20rem;margin-top:var(--s2);overflow:auto}.menu p{padding:var(--s2) 0 0}
+.menu button{display:grid;grid-template-columns:minmax(0,1fr);width:100%;min-height:var(--tap);padding:var(--s1) var(--s2);text-align:left;background:none;border:0;border-bottom:1px solid var(--rule);cursor:pointer}
+.menu span{font-size:var(--t1);color:var(--mut)}.menu button:is(:hover,:focus-visible,[aria-pressed=true]){background:var(--soft)}.menu button:focus-visible{outline-offset:-2px}
+
+/* results of the lab: what is ticked, the band of accounts, small curves and dots */
+.ticks{min-width:0;margin-left:0;margin-right:0;padding:0;border:0;font-size:var(--t2)}.ticks legend{padding:0;font-weight:700}
+.ticks label{display:flex;gap:var(--s2);align-items:center;min-height:var(--tap);border-bottom:1px solid var(--line);cursor:pointer}.ticks label:has(:disabled){color:var(--mut);cursor:not-allowed}
+.plot .band{fill:var(--shade);stroke:none}
+.curves{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,16rem),1fr));gap:var(--s4)}
+.curves figure{margin:0}.dots{margin-left:0;margin-right:0}.curves figure,.dots{font-size:var(--t1)}.curves figcaption{margin-top:var(--s1)}.curves small{display:block;font-size:inherit;color:var(--mut)}
+.curves svg{display:block;width:100%;height:7rem;border-bottom:1px solid var(--line);overflow:visible}
+.curves path{fill:none;stroke:var(--fg);stroke-width:1.5;vector-effect:non-scaling-stroke}.curves .even{stroke:var(--ctl);stroke-width:1;stroke-dasharray:3 3}
+.dots .pic{height:11rem;margin-top:var(--s2)}.dots path{fill:none;stroke:var(--fg);stroke-width:4;stroke-linecap:round;stroke-opacity:.45;vector-effect:non-scaling-stroke}.dots .rule{stroke:var(--line);stroke-width:1;stroke-opacity:1}
+.dots .days{margin-top:var(--s2)}
+.tuned .first>*{border-bottom-color:var(--fg)}.tuned .link{margin-left:var(--s3)}
+#drawn{margin-top:var(--s2)}
+
+/* Generator, Collection, Portfolio */
+.limit{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--s1) var(--s2);padding:var(--s2) 0;border-bottom:1px solid var(--line)}.limit>:first-child{grid-column:span 2}.limit .link{justify-self:end}
+:is(#c-one,#g-out h2):focus{outline:none}
+#g-form fieldset{min-width:0;margin:var(--s3) 0 0;padding:0;border:0}#g-form legend{padding:0;font-weight:700}
+#g-form :is(.chk,.field) small{display:block;color:var(--mut);font-size:var(--t1)}#g-form .chk{padding:var(--s1) 0;font-size:var(--t2)}
+#g-form details{border-bottom:1px solid var(--line)}#g-form details[open]{padding-bottom:var(--s3)}#g-form summary{line-height:var(--tap);cursor:pointer}
+.stages{margin-bottom:0;padding:0;list-style:none}.stages>li{padding:var(--s3) 0;border-top:1px solid var(--line)}#g-form .link:disabled{opacity:.35;cursor:not-allowed}
+.n.l{text-align:left}
+.kept .data :is(th,td):nth-child(2){padding-left:0}.kept thead .link{font-weight:inherit}.kept [aria-sort] .link{font-weight:700;color:var(--fg)}
+@media(min-width:768px){.kept .data th:first-child{min-width:18em}
+  .limit{grid-template-columns:minmax(0,4fr) minmax(0,3fr) minmax(0,5fr)}.limit .link{grid-area:1/3}}
+.reasons td:last-child{width:60%;min-width:7em;white-space:normal}
+.weights .n{width:5em}.checks.alike li{grid-template-columns:6ch minmax(0,1fr)}
 
 /* layout */
 @media(max-width:767px){
@@ -235,6 +287,7 @@ progress::-webkit-progress-bar{background:var(--bg)}progress::-webkit-progress-v
 @media(min-width:1200px){
   .pane{padding:var(--s4)}
   .cols{grid-template-columns:minmax(0,4fr) minmax(0,5fr) minmax(0,3.5fr)}#ahead{grid-column:2/-1}#ahead>*{max-width:40rem}
+  [data-tool=backtester] .cols:has(#form:not([hidden])){grid-template-columns:minmax(0,3.4fr) minmax(0,6fr) minmax(0,3.1fr)}      /* a condition fits on one line */
   .cols .pane{display:flex;flex-direction:column}#yaml{flex:1}              /* the editor is as tall as the row */
   #costs{grid-column:auto}#costs .fields{display:block}
   .ws.has{grid-template-columns:minmax(0,1fr) 25rem}

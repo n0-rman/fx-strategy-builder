@@ -6,7 +6,7 @@ import {count, lbl, span} from './common.js';
 const MAXBARS = 12000;
 const lay = {hist: 1, mean: 1, band: 1, paths: 1, trades: 1}, cfg = {sma: {on: 0, p: [20]}, ema: {on: 0, p: [50]}, bb: {on: 0, p: [20, 2]}};
 const box = $('#chart'), calm = matchMedia('(prefers-reduced-motion: reduce)'), ease = x => 1 - Math.pow(1 - x, 3);
-let chart, candle, hi, lo, mid, axis, ix, paths = [];
+let chart, candle, hi, lo, mid, axis, ix, paths = [], drawn = [];
 let file = null, tf = 0, size = 0, v = [];           /* the prices on the chart; minutes per bar as chosen, per candle on screen; those candles */
 let over = {}, past = null;                          /* the overlays, see overlay(); [high, low] of a forecast that lies among the candles */
 let drawing = 0, moving = 0;                         /* running animations */
@@ -71,6 +71,7 @@ function draw(dates) {                               /* the whole history; "Merg
   v = size > tf ? resample(file.c, size) : bars;
   candle.setData(v);
   indicators();
+  rules();
   overlays();
   const room = Math.ceil($('#days').value * 1440 / size) + 2, back = Math.min(v.length, Math.max(80, room * 3));
   chart.timeScale().applyOptions({minBarSpacing: Math.min(.5, box.clientWidth / (v.length + room))});    /* zooming out ends when everything is in the picture */
@@ -96,13 +97,32 @@ function indicators() {
   ix.bbU.setData(b[0]); ix.bbM.setData(b[1]); ix.bbL.setData(b[2]);
 }
 
+/* The indicators of a strategy: {time, step: seconds, lines: [{values}]}. Each value stands at the candle in which its bar ended. They have no say in the
+   scale, so the candles stay where they are. The strokes are those of the curves in js/results.js. */
+const PENS = [['#000000', 2, 0], ['#000000', 2, 2], ['#767676', 1, 0], ['#000000', 2, 1], ['#767676', 1, 2], ['#767676', 1, 1]];
+function rules() {
+  const {time = [], step, lines = []} = over.lines || {}, slots = lines.length ? time.map(t => v[at(t + step - 1)].time) : [];
+  while (drawn.length) chart.removeSeries(drawn.pop());
+  drawn = lines.map(({values}, i) => {
+    const s = line(...PENS[i % PENS.length]), points = [];
+    s.applyOptions({autoscaleInfoProvider: () => null});
+    values.forEach((value, k) => {
+      if (value === null) return;
+      if (points.at(-1)?.time === slots[k]) points.at(-1).value = value; else points.push({time: slots[k], value});
+    });
+    s.setData(points);
+    return s;
+  });
+}
+
 /* ---------- overlays ---------- */
 /* What the tool in front draws over the candles.  forecast: {times, low, mid, high, paths, step: minutes, from: {time, value}}, from being the bar
    it was made at.  quiet: that forecast belongs to the other tool. It is not drawn but keeps its room in both scales, so changing tools does not
-   move a single candle.  trades: those to mark.  chosen: the one shown with its levels. */
+   move a single candle.  trades: those to mark.  chosen: the one shown with its levels.  lines: see rules(). */
 export function overlay(next, animate) {
-  const same = next.forecast === over.forecast && !drawing;
+  const same = next.forecast === over.forecast && !drawing, other = next.lines !== over.lines;
   over = next;
+  if (other) rules();
   if (same) layers(); else overlays();
   if (animate) reveal();
 }

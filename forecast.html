@@ -69,9 +69,14 @@ try{const s=JSON.parse(localStorage.getItem('fx_settings'))||{};document.documen
     <p class="mut small">It needs bars of 30 minutes or finer.</p>
   </section>
 
-  <section class="pane stack" data-for="backtester" aria-labelledby="h-rules"><h2 id="h-rules">2 Strategy</h2>
+  <section class="pane stack" id="rules" data-for="backtester" aria-labelledby="h-rules"><h2 id="h-rules">2 Strategy</h2>
     <div class="field"><label for="strategy">Strategy</label><select id="strategy"></select></div>
+    <div class="row small" id="files"><button class="link" id="fresh">New strategy</button><label class="link">Open a file<input type="file" id="yaml-file" accept=".yaml,.yml" class="vh"></label><button class="link" id="save">Save as a file</button><button class="link" id="collect">Save to the collection</button></div>
+    <p class="small" id="saved" role="status" hidden></p>
     <p class="mut small" id="about"></p>
+    <div class="row small" id="how"><span class="seg" role="group" aria-label="How to write it"><button data-mode="form">Form</button><button data-mode="text">Text</button></span>
+      <span class="row" id="steps"><button class="link" id="back-step">Undo</button><button class="link" id="next-step">Redo</button><button class="link" id="lines">Show the indicators</button></span></div>
+    <div id="form" hidden></div>
     <textarea id="yaml" rows="19" spellcheck="false" aria-label="Strategy text" aria-describedby="problems" hidden></textarea>
     <div id="problems" role="alert"></div>
   </section>
@@ -108,6 +113,7 @@ try{const s=JSON.parse(localStorage.getItem('fx_settings'))||{};document.documen
     <p id="ohlc" class="small"></p>
     <div class="frame"><div id="chart"></div><button id="find" hidden></button></div>
     <p id="note" class="small mut"></p>
+    <div id="drawn" class="small" data-for="backtester" hidden></div>
     <div id="trade" class="stack" data-for="backtester"></div>
   </section>
   <section class="pane stack" data-for="forecaster" aria-label="Forecast">

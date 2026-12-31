@@ -680,11 +680,12 @@ class Api:
         for strategy in strategies:
             if strategy.path:
                 raise Refused("The collection holds strategies written as text. This one is a Python file.", field="strategy")
-        for strategy in strategies:
-            text = {"file": None, "name": strategy.name, "text": strategy.text}
-            spec = self.asked({**body, "strategy": text})
+        tried = []
+        for strategy in strategies:                     # all are tried before the first is kept
+            spec = self.asked({**body, "strategy": {"file": None, "name": strategy.name, "text": strategy.text}})
             _, market = self.market(spec)
-            found = {**lab.entry(market, strategy), "name": strategy.name}
+            tried.append((spec, market, strategy, {**lab.entry(market, strategy), "name": strategy.name}))
+        for spec, market, strategy, found in tried:
             entry, = self.store_found(spec, market.bars.symbol, [found], source)
             self.log("trial", spec, market, {"entry": entry}, strategy.name, 1)
 

@@ -49,6 +49,12 @@ export const about = s => s < 60 ? 'less than a minute' : 'about ' + (s < 5400 ?
 export const remember = (key, value) => { try { sessionStorage.setItem(key, value); } catch { /* storage is switched off */ } };
 export const remembered = key => { try { return sessionStorage.getItem(key); } catch { return null; } };
 
+export function download(name, text, type) {          /* hands a text over as a file */
+  const href = URL.createObjectURL(new Blob([text], {type}));
+  Object.assign(document.createElement('a'), {href, download: name}).click();
+  setTimeout(() => URL.revokeObjectURL(href), 1000);
+}
+
 /* A table in its own scroll box. `left` lists the columns that hold words, next to the first. Cells are text or html`...`. */
 export function table(caption, head, rows, {left = [], note, cls = ''} = {}) {
   const side = i => !i || left.includes(i) ? 'l' : '';
