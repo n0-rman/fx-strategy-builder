@@ -1,7 +1,7 @@
 """Strategies from YAML and Python files: what a file may say, what is answered when something is wrong with it, when signals
 come, which bars Kronos is asked about, and that no strategy can look into the future without being caught."""
 import os, random, re, time
-from dataclasses import fields, replace
+from dataclasses import replace
 from fractions import Fraction
 from functools import partial
 from itertools import product
@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parent.parent
 HALF_HOUR = 1800
 MONDAY = 1_767_571_200                 # 2026-01-05 00:00
 RULES = {"entry_long": "long", "entry_short": "short", "exit_long": "exit_long", "exit_short": "exit_short"}
-NAMES = [field.name for field in fields(Signals)]
+NAMES = [*RULES.values(), "stop", "target"]
 COLUMNS = ("open", "high", "low", "close", "volume", "spread")
 RISK_HINT = "It is the share of the account lost at the stop. For 1% write 0.01."
 
@@ -279,7 +279,7 @@ def test_a_rule_that_is_none(line, message):
     ("entry_lang: close > open", 'entry_lang: I don\'t know "entry_lang". Did you mean entry_long'),
     ("requires: 1 < 2", 'requires: I don\'t know "requires". Did you mean require?'),
     ("comment: hello", 'comment: I don\'t know "comment". You can use: name, entry_long, entry_short, exit_long, exit_short, '
-                       "stop, target, target_r, risk_per_trade, timeframe, params, defaults, require, kronos."),
+                       "stop, target, target_r, risk_per_trade, timeframe, params, defaults, require, kronos, manage."),
     ("ema_fast: [10, 30, 5]", "ema_fast: If this is a parameter, it belongs below params, with two spaces in front."),
     ("<<: {stop: 1}", '<<: I don\'t know "<<".'), ("? [a, b]\n: 1", '?: I don\'t know "?".')])
 def test_a_key_nobody_knows(line, message):
@@ -313,7 +313,7 @@ def test_all_problems_at_once_on_the_right_lines():
 name: my idea
 
 # The entry
-entry_long: "ema(fast) crosses_above ema(20) and macd(12) > 0"
+entry_long: "ema(fast) crosses_above ema(20) and foo(12) > 0"
 entry: "close > open"
 stop: "atr(14) * 1.5"
 stop: "atr(28)"
