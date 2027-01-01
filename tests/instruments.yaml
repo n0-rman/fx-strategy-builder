@@ -1,0 +1,100 @@
+# Invented costs for the tests, so that a change of the real ones in instruments.yaml breaks none of them.
+
+EURUSD:
+  pip: 0.0001
+  spread_pips: 0.6             # a typical average with the wide spreads of the night; 0.3 to 0.4 in busy hours
+  slippage_pips: 0.2
+  commission_per_lot: 3
+  lot: 100000
+  funding_long_percent: 3
+  funding_short_percent: -0.5
+
+GBPUSD:
+  pip: 0.0001
+  spread_pips: 0.9
+  slippage_pips: 0.2
+  commission_per_lot: 3
+  lot: 100000
+  funding_long_percent: 1
+  funding_short_percent: 1
+
+USDJPY:
+  pip: 0.01
+  spread_pips: 0.9
+  slippage_pips: 0.2
+  commission_per_lot: 450      # yen, about 3 dollars
+  lot: 100000
+  funding_long_percent: -2
+  funding_short_percent: 4.5
+
+USDCHF:
+  pip: 0.0001
+  spread_pips: 1
+  slippage_pips: 0.2
+  commission_per_lot: 2.5
+  lot: 100000
+  funding_long_percent: -2.5
+  funding_short_percent: 5
+
+USDCAD:
+  pip: 0.0001
+  spread_pips: 1.1
+  slippage_pips: 0.2
+  commission_per_lot: 4
+  lot: 100000
+  funding_long_percent: -0.5
+  funding_short_percent: 2.5
+
+AUDUSD:
+  pip: 0.0001
+  spread_pips: 0.8
+  slippage_pips: 0.2
+  commission_per_lot: 3
+  lot: 100000
+  funding_long_percent: 1
+  funding_short_percent: 1
+
+NZDUSD:
+  pip: 0.0001
+  spread_pips: 1.2
+  slippage_pips: 0.2
+  commission_per_lot: 3
+  lot: 100000
+  funding_long_percent: 2.5
+  funding_short_percent: -0.5
+
+EURGBP:
+  pip: 0.0001
+  spread_pips: 1
+  slippage_pips: 0.2
+  commission_per_lot: 2.5
+  lot: 100000
+  funding_long_percent: 3
+  funding_short_percent: -1
+
+EURJPY:
+  pip: 0.01
+  spread_pips: 1.3
+  slippage_pips: 0.3
+  commission_per_lot: 450
+  lot: 100000
+  funding_long_percent: -0.5
+  funding_short_percent: 2.5
+
+GBPJPY:
+  pip: 0.01
+  spread_pips: 2
+  slippage_pips: 0.4
+  commission_per_lot: 450
+  lot: 100000
+  funding_long_percent: -2.5
+  funding_short_percent: 4.5
+
+XAUUSD:                        # gold: a lot is 100 ounces, a pip 10 cents
+  pip: 0.1
+  spread_pips: 2.5
+  slippage_pips: 0.5
+  commission_per_lot: 3
+  lot: 100
+  funding_long_percent: 5
+  funding_short_percent: -1

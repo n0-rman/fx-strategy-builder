@@ -132,7 +132,7 @@ def test_stress_shows_a_band_and_is_there_again_after_a_reload(results):
     assert [name for name, on in found["changes"].items() if on] == ["spread"] and found["times"] == 20
     assert page.js("$('#panel .word').textContent") == found["verdict"]["word"]
     trades = next(row for row in rows(page, "How far") if row[0] == "Trades")
-    assert trades[1:] == [str(round(x)) for x in (found["original"]["trades"], *found["spread"]["trades"])]
+    assert trades[1:] == [str(int(x + .5)) for x in (found["original"]["trades"], *found["spread"]["trades"])]
     assert page.js("$('#panel .band').getAttribute('d')").endswith("Z")
     page.js("$('#panel .plot').focus()")
     page.ask("Input.dispatchKeyEvent", type="keyDown", key="Home", windowsVirtualKeyCode=36)

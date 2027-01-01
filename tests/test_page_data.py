@@ -30,7 +30,7 @@ def prices(tmp_path_factory):
 @pytest.fixture
 def site(tmp_path):
     shutil.copytree(server.ROOT / "strategies", tmp_path / "strategies")
-    shutil.copy(server.ROOT / "instruments.yaml", tmp_path)
+    shutil.copy(server.ROOT / "tests" / "instruments.yaml", tmp_path)
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(server, "kronos", (torch.nn.Linear(2, 1), torch.nn.Linear(1, 1)))
         patch.setattr(server, "api", Api(server.kronos, server.LOCK, tmp_path))

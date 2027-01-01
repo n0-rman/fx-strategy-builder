@@ -73,7 +73,7 @@ def root(tmp_path):
     (folder / "broken.yaml").write_text(CROSS.replace("crosses_above", "crosses_over"))
     (folder / "cross.yaml").write_text(CROSS)
     shutil.copy(ROOT / "strategies" / "bollinger_fade.py", folder)
-    shutil.copy(ROOT / "instruments.yaml", tmp_path)
+    shutil.copy(ROOT / "tests" / "instruments.yaml", tmp_path)
     return tmp_path
 
 

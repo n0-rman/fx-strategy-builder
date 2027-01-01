@@ -95,7 +95,7 @@ def site(tmp_path_factory):
     """The real server with the example strategies and a research log of its own."""
     root = tmp_path_factory.mktemp("project")
     shutil.copytree(server.ROOT / "strategies", root / "strategies")
-    shutil.copy(server.ROOT / "instruments.yaml", root)
+    shutil.copy(server.ROOT / "tests" / "instruments.yaml", root)
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(server, "kronos", (torch.nn.Linear(2, 1), torch.nn.Linear(1, 1)))
         patch.setattr(server, "api", Api(server.kronos, server.LOCK, root))

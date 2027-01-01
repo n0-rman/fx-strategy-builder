@@ -1152,7 +1152,8 @@ def test_the_costs_of_the_project():
     found = load_instruments(ROOT / "instruments.yaml")
     assert found["EURUSD"].pip == 0.0001 and 0 < found["EURUSD"].spread < 5
     found["EURUSD"].check(1.1)
-    assert "typical values" in (ROOT / "instruments.yaml").read_text() and "not taken" in (ROOT / "instruments.yaml").read_text()
+    assert all(costs.commission == 0 and costs.spread > 0 for costs in found.values())
+    assert "at Capital.com" in (ROOT / "instruments.yaml").read_text()
 
 
 def test_strategy_is_a_class_to_inherit_from():

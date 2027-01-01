@@ -35,7 +35,7 @@ def files():
 
 @pytest.fixture
 def market(tmp_path, files):
-    costs = load_instruments(ROOT / "instruments.yaml")["EURUSD"]
+    costs = load_instruments(ROOT / "tests" / "instruments.yaml")["EURUSD"]
     return lambda name: lab.Market(files[name], Store(tmp_path / "lab.db"), costs, Sizing(), 10_000)
 
 

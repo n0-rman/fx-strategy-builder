@@ -2,10 +2,18 @@
 
 Forecasts and backtests for currency prices. It runs on your own computer and is part of my portfolio site.
 
-The following two tools share one candlestick chart:
+The first two tools share one candlestick chart:
 
 - **Forecaster.** The [Kronos](https://github.com/shiyu-coder/Kronos) model reads the last 100 half-hour bars and simulates 20 ways the price could go on, one to five days ahead. The chart shows their middle and the range that holds 8 of 10.
-- **Backtester.** Tests a trading rule on past prices with real costs, and then tries to show that a good result was luck.
+- **Backtester.** Tests a trading rule on past prices with real costs, and then tries to show that a good result was luck. Buys are blue arrows, sells are red ones.
+
+The others build on them:
+
+- **Generator.** Puts strategies together from building blocks, tries them on older prices and says how much of the best result luck explains. A workflow sends strategies through several tests, one after the other.
+- **Collection.** Keeps strategies, compares them, and imports and exports them.
+- **Portfolio.** Shows what several strategies would have done together and which ones are too alike.
+- **Data.** Statistics of a price file, cutting and export.
+- **Settings.** Dark page, size of the type and starting values.
 
 It is not financial advice, and nothing in it can place an order.
 
@@ -40,12 +48,15 @@ Price data is not included. So I suggest using https://sbp.forexsb.com/#data-exp
 3. **Backtester:** choose a strategy, check the costs and press *Run backtest*. The first run that asks Kronos can take several minutes.
    Forecasts are kept, so the next run takes seconds.
 4. **Click a trade** to see it in the chart, together with what Kronos had said at that moment.
+5. **Test the result further** in its tabs: *Stress* changes the market a little, *Markets* tries other price files, *Optimizer* compares
+   settings, *Paper trading* goes on with new prices and never places an order.
+6. **Generator:** choose a template and limits, and press *Start the search*. What it keeps goes to the Collection.
 
 The tabs at the top switch between the tools. The chart and everything you typed stay as they were.
 
 ## Write a strategy
 
-A strategy is a text file in `strategies/`, or text you type on the Inputs page with the following format:
+A strategy can be built in a form on the Inputs page, or written as text, there or as a file in `strategies/`. The text has the following format:
 
 ```yaml
 name: my_first_strategy
@@ -63,14 +74,23 @@ params:                      # [from, to, step]: every combination is tried
 | Words | |
 |---|---|
 | Prices | `open` `high` `low` `close` `volume` |
-| Indicators | `ema(n)` `sma(n)` `rsi(n)` `atr(n)` `stdev(n)` `highest(n)` `lowest(n)` `change(n)` |
+| Indicators | `ema(n)` `sma(n)` `rsi(n)` `atr(n)` `stdev(n)` `highest(n)` `lowest(n)` `change(n)` and about 30 more, such as `macd` `adx` `stochastic` `cci` |
+| Candles | `inside_bar` `pin_bar_up` `pin_bar_down` `narrow_range(n)` |
 | Time | `hour` `weekday` |
 | Kronos, `n` bars ahead | `kronos_return(n)` `kronos_prob_up(n)` `kronos_width(n)` |
 | Conditions | `and` `or` `not` `crosses_above` `crosses_below` `<` `<=` `>` `>=` |
 
+An optional part `manage:` says what happens while a trade is open, for example a trailing stop. The form lists every word and setting.
+
 The text is only read, never run as a program. A strategy can also be a Python class. Those are loaded from `strategies/` alone, never
-from the page, and are first checked for looking into the future. `bollinger_fade.py` is an example. Costs for each instrument are in
-`instruments.yaml`: they are typical values, so put in those of your broker.
+from the page, and are first checked for looking into the future. `bollinger_fade.py` is an example.
+
+## Costs
+
+`instruments.yaml` holds the costs of eleven markets at [Capital.com](https://capital.com/en-int/ways-to-trade/pricing), collected on 1 January 2027: no commission, the spread shown on the page of
+each market, and overnight costs worked out from its fee of 1.5% a year and the interest rates of the two currencies. Slippage is an
+estimate. If your price file has a spread column, that spread is used instead. Costs change, and other brokers have other ones, so check
+them before you trust a result.
 
 ## How a result is judged
 
@@ -79,12 +99,9 @@ from the page, and are first checked for looking into the future. `bollinger_fad
 - The settings for each window of dates are chosen on the dates before it, so every trade in the result is on dates they had not seen.
 - The newest part of the file, at most six months, is locked. You can open it once, at the very end.
 - The result is compared with random entries, with the strategy without Kronos, with buy and hold, and with doubled costs.
-- Every run is counted. The more versions you try, the better the best one has to be.
+- Every run is counted. The more versions you try, the better the best one has to be. The tries of the Generator count too.
 
 The verdict is one of three: *Lost money*, *Not proven* or *Passes these tests*. Most ideas do not pass, and that is normal.
-
-## Not finished:
-- Paper trading with an alarm when a strategy does worse than expected. Paper only, never real orders.
 
 ## Good to know
 
@@ -101,7 +118,7 @@ The verdict is one of three: *Lost money*, *Not proven* or *Passes these tests*.
 | `fast_kronos.py` | faster sampling for Kronos, with the same results |
 | `terminal/` | price files, strategies, trading engine, statistics |
 | `strategies/` `instruments.yaml` | your rules and your costs |
-| `tests/` | about 1,100 tests |
+| `tests/` | about 2,100 tests |
 | `docs/architecture.md` | how the parts fit together |
 
 ## Tests
