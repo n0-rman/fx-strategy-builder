@@ -146,7 +146,7 @@ function layers() {
   [hi, lo].forEach(s => s.applyOptions({visible: !!lay.band}));
   paths.forEach(s => s.applyOptions({visible: !!lay.paths, color: drawn ? 'rgba(0,0,0,.2)' : 'transparent'}));
   fade(drawn ? 1 : 0);
-  candle.setMarkers(lay.trades ? marks() : []);
+  signs = lay.trades ? marks() : [];
   $('#note').textContent = `1 candle = ${span(size)}${size > file.step ? ` (merged from ${file.step}-minute data)` : ''}.` +
     (drawn && !over.chosen ? ` The ${f.times.length * f.step / 1440}-day forecast is drawn to the same scale: ${count(later(f).length, 'candle')} wide.` : '');
   levels.update();
@@ -188,19 +188,43 @@ function reveal() {                                  /* draws a new forecast fro
 
 /* ---------- trades ---------- */
 const tint = t => t.side > 0 ? '#1559d6' : '#d11f1f';      /* bought blue, sold red; terminal.css has the same two for the key */
+let signs = [];                                      /* what marks() found; drawn here and not by the library, whose arrows change with the zoom */
 function marks() {                                   /* an arrow where a trade begins and a small square where it ends; the chosen one is larger */
-  const list = new Set([...over.trades || [], ...over.chosen ? [over.chosen] : []]);
-  return [...list].flatMap(t => {
-    const on = t === over.chosen, long = t.side > 0, common = {id: t.n, color: tint(t), size: on ? 3 : 2};
-    const entry = {...common, time: v[at(t.entry_time)].time, position: long ? 'belowBar' : 'aboveBar', shape: long ? 'arrowUp' : 'arrowDown'};
-    return on ? [entry] : [entry, {...common, size: .3, time: v[at(t.exit_time)].time, position: long ? 'aboveBar' : 'belowBar', shape: 'square'}];
-  }).sort((a, b) => a.time - b.time);
+  const list = new Set([...over.trades || [], ...over.chosen ? [over.chosen] : []]), taken = {};
+  const sign = (t, time, below, arrow) => {          /* `off`: pixels from the candle, further out where another sign is already */
+    const i = at(time), big = arrow && t === over.chosen ? 1.5 : 1, key = i + (below ? 'b' : 'a'), off = taken[key] || 4;
+    taken[key] = off + (arrow ? 18 * big : 7) + 3;
+    return {t, i, below, arrow, big, off};
+  };
+  return [...list].flatMap(t => [sign(t, t.entry_time, t.side > 0, true), ...t === over.chosen ? [] : [sign(t, t.exit_time, t.side < 0, false)]]);
+}
+function spot({i, below, off}) {                     /* the end of the sign that is next to the candle */
+  return [chart.timeScale().logicalToCoordinate(i), candle.priceToCoordinate(below ? v[i].low : v[i].high) + (below ? off : -off)].map(Math.round);      /* whole pixels, or the edges would blur differently at every zoom */
+}
+const ARROW = [[0, 0], [8, 9], [3, 9], [3, 18], [-3, 18], [-3, 9], [-8, 9]];      /* pixels; its tip points up */
+function signed({context: c, mediaSize: {width}}) {
+  for (const s of signs) {
+    const [x, y] = spot(s), way = s.below ? 1 : -1;
+    if (x < -10 || x > width + 10) continue;
+    c.fillStyle = tint(s.t);
+    c.beginPath();
+    if (s.arrow) ARROW.forEach(([dx, dy]) => c.lineTo(x + dx * s.big, y + way * dy * s.big));
+    else c.rect(x - 3.5, y, 7, 7 * way);
+    c.fill();
+  }
 }
 /* The chosen trade: a hairline at the moment of the decision, its levels from the entry to the exit, and a square at the price it ended at.
    The library itself has no such lines. */
 const levels = {
   attached({requestUpdate}) { this.update = requestUpdate; },
   paneViews: () => pane,
+  hitTest(x, y) {                                    /* the sign under the pointer */
+    const s = signs.findLast(one => {
+      const [sx, sy] = spot(one), deep = (y - sy) * (one.below ? 1 : -1);
+      return Math.abs(x - sx) <= 8 * one.big && deep >= -2 && deep <= (one.arrow ? 18 * one.big : 7) + 2;
+    });
+    return s ? {externalId: s.t.n, zOrder: 'normal'} : null;
+  },
   autoscaleInfo(from, to) {
     const t = over.chosen;
     if (!t || at(t.signal) > to || at(t.exit_time) < from) return null;
@@ -209,6 +233,7 @@ const levels = {
   },
 };
 const pane = [{zOrder: () => 'bottom', renderer: () => ({draw: target => past && lay.band && target.useMediaCoordinateSpace(expected)})},
+  {renderer: () => ({draw: target => target.useMediaCoordinateSpace(signed)})},
   {renderer: () => ({draw: target => lay.trades && over.chosen && target.useMediaCoordinateSpace(trade)})}];
 function expected({context: c}) {                    /* the range of a past forecast, under the candles that came true */
   const [high, low] = past.map(points => points.map(p => [chart.timeScale().timeToCoordinate(p.time), candle.priceToCoordinate(p.value)]));
@@ -277,8 +302,7 @@ function build() {
     layout: {background: {color: '#ffffff'}, textColor: '#000', fontFamily: 'IBM Plex Mono, monospace'},
     grid: {vertLines: {color: '#f0f0f0'}, horzLines: {color: '#f0f0f0'}},
     rightPriceScale: {borderColor: '#dddddd'}, timeScale: {borderColor: '#dddddd', timeVisible: true, secondsVisible: false, shiftVisibleRangeOnNewBar: false}});
-  candle = chart.addCandlestickSeries({upColor: '#ffffff', downColor: '#000000', borderUpColor: '#000000', borderDownColor: '#000000', wickUpColor: '#000000', wickDownColor: '#000000',
-    autoscaleInfoProvider: own => { const r = own(); return r && {priceRange: r.priceRange}; }});      /* marks take no room of their own, or the candles would move when they appear */
+  candle = chart.addCandlestickSeries({upColor: '#ffffff', downColor: '#000000', borderUpColor: '#000000', borderDownColor: '#000000', wickUpColor: '#000000', wickDownColor: '#000000'});
   candle.attachPrimitive(levels);
   const band = c => chart.addAreaSeries({lineColor: '#000000', lineWidth: 1, lineStyle: 2, topColor: c, bottomColor: c, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false});
   hi = band('rgba(0,0,0,0.12)'); lo = band('#ffffff');      /* high band shaded, low band painted white, so only the range between them stays shaded */

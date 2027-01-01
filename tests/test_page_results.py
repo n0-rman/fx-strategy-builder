@@ -1,5 +1,6 @@
 """The tabs of the results that start jobs of their own, and what Performance and Trades got in addition."""
 import json
+import time
 
 import pytest
 
@@ -45,6 +46,42 @@ def results(visitor, site, tmp_path):  # noqa: F811
 def tab(page, name):
     page.click(f"#t-{name}")
     page.until(f"$('#t-{name}').ariaSelected === 'true' && !$('#panel').textContent.startsWith('Looking')")
+
+
+WIDEST = """(() => {
+    let most = 0, where = null;
+    for (const canvas of $$('#chart canvas')) {
+        const {width, height} = canvas, place = canvas.getBoundingClientRect(), scale = place.width / width;
+        if (place.width < $('#chart').clientWidth / 2) continue;
+        const dots = new Uint32Array(canvas.getContext('2d').getImageData(0, 0, width, height).data.buffer);
+        for (let y = 0; y < height; y++) for (let x = 0, n = 0; x < width; x++) {
+            n = [0xffd65915, 0xff1f1fd1].includes(dots[y * width + x]) ? n + 1 : 0;
+            if (n * scale > most) [most, where] = [n * scale, [place.x + (x - n / 2) * scale, place.y + y * scale]];
+        }
+    }
+    return [most, ...where];
+})()"""                                              # the widest blue or red line and its middle: the head of an arrow
+
+
+def test_an_arrow_keeps_its_size_at_every_zoom_and_opens_its_trade(results):
+    page, _ = results
+    tab(page, "trades")
+    page.js("$$('#trades tbody tr')[5].click()")     # brings its arrow into the picture
+    page.until("$('#trade [data-go]')")
+    page.click("#trade [data-go='0']")
+    page.js("$('#chart').scrollIntoView({block: 'center'})")
+    time.sleep(.5)                                   # the picture glides there
+    wide, x, y = page.js(WIDEST)
+    assert 12 <= wide <= 17
+    for turn in (-300, 300):
+        for _ in range(12):
+            page.ask("Input.dispatchMouseEvent", type="mouseWheel", x=x, y=y, deltaX=0, deltaY=turn)
+        settled(page)
+        found, x, y = page.js(WIDEST)
+        assert abs(found - wide) <= 1, turn
+    for kind in ("mouseMoved", "mousePressed", "mouseReleased"):
+        page.ask("Input.dispatchMouseEvent", type=kind, x=x, y=y, button="left", clickCount=1)
+    page.until("/^Trade \\d+/.test($('#trade').textContent.trim())")
 
 
 def begin(page, kind):
