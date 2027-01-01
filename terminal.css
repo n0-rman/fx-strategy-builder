@@ -6,7 +6,7 @@
 
 /* White paper, black type, hairlines. One habit is borrowed from spreadsheets: what you can edit is shaded, what was worked out is white. */
 :root{
-  --bg:#fff;--fg:#000;--mut:#666;--ctl:#767676;--line:#d9d9d9;--soft:#f5f5f5;--rule:#ececec;--shade:rgba(0,0,0,.12);--over:#333;
+  --bg:#fff;--fg:#000;--mut:#666;--ctl:#767676;--line:#d9d9d9;--soft:#f5f5f5;--rule:#ececec;--shade:rgba(0,0,0,.12);--over:#333;--buy:#1559d6;--sell:#d11f1f;
   --mono:"JetBrains Mono",ui-monospace,Menlo,Consolas,monospace;
   --t1:.8rem;--t2:.9rem;--t3:1rem;--t4:1.25rem;--t5:1.75rem;
   --s1:.25rem;--s2:.5rem;--s3:1rem;--s4:1.5rem;--s5:2.5rem;
@@ -14,7 +14,7 @@
 }
 /* The same page at night: black paper, white type. The chart is a picture, so it is turned over as a whole. Print stays white. */
 @media screen{
-  .dark{color-scheme:dark;--bg:#0d0d0d;--fg:#f2f2f2;--mut:#a0a0a0;--ctl:#8a8a8a;--line:#333;--soft:#1c1c1c;--rule:#262626;--shade:rgba(255,255,255,.16);--over:#ccc}
+  .dark{color-scheme:dark;--bg:#0d0d0d;--fg:#f2f2f2;--mut:#a0a0a0;--ctl:#8a8a8a;--line:#333;--soft:#1c1c1c;--rule:#262626;--shade:rgba(255,255,255,.16);--over:#ccc;--buy:#7fa9ff;--sell:#ff8080}
   .dark #chart{filter:invert(.95) hue-rotate(180deg)}
 }
 @media(pointer:coarse),(max-width:767px){:root{--tap:44px}summary{line-height:var(--tap)}}
@@ -115,6 +115,7 @@ kbd{font-family:inherit}@media(pointer:coarse){kbd{display:none}}
 .seg button{min-height:var(--tap);min-width:var(--tap);padding:0 .7rem;border:1px solid var(--fg);background:var(--bg);color:var(--fg);cursor:pointer}
 .seg button:hover{background:var(--soft)}.seg button[aria-pressed=true]{background:var(--fg);color:var(--bg)}
 .seg label{display:flex;align-items:center;gap:.4rem;min-height:var(--tap)}.seg label:has(:disabled){opacity:.4}
+.sides{font-size:var(--t1);white-space:nowrap}.sides b{margin-left:var(--s2)}.sides b:first-child{margin-left:0;color:var(--buy)}.sides b:nth-child(2){color:var(--sell)}.sides b:last-child{color:var(--mut)}
 .seg input[type=number]{width:3.6rem;min-height:var(--tap);padding:0 .3rem;background:var(--soft);border:0;border-bottom:1px solid var(--ctl)}
 #horizon{font-size:var(--t1)}
 [data-tool=forecaster] #marks{visibility:hidden}                                  /* keeps its place, so the chart does not move */
@@ -258,7 +259,9 @@ progress::-webkit-progress-bar{background:var(--bg)}progress::-webkit-progress-v
 #drawn{margin-top:var(--s2)}
 
 /* Generator, Collection, Portfolio */
-.limit{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--s1) var(--s2);padding:var(--s2) 0;border-bottom:1px solid var(--line)}.limit>:first-child{grid-column:span 2}.limit .link{justify-self:end}
+.limit{display:grid;grid-template-columns:1.75rem minmax(0,4fr) minmax(0,3fr);gap:var(--s2);align-items:center;padding:var(--s3) 0;border-bottom:1px solid var(--line)}
+.limit svg{width:1.75rem;fill:none;stroke:var(--fg);stroke-width:1.5}.limit [data-at$=".name"]{grid-column:2/-1}.limit p{grid-column:2/-1}
+.limit [data-at$=".end"]{grid-column:2}.limit [data-at$=".part"]{grid-column:2}.limit .link{justify-self:end}
 :is(#c-one,#g-out h2):focus{outline:none}
 #g-form fieldset{min-width:0;margin:var(--s3) 0 0;padding:0;border:0}#g-form legend{padding:0;font-weight:700}
 #g-form :is(.chk,.field) small{display:block;color:var(--mut);font-size:var(--t1)}#g-form .chk{padding:var(--s1) 0;font-size:var(--t2)}
@@ -267,7 +270,8 @@ progress::-webkit-progress-bar{background:var(--bg)}progress::-webkit-progress-v
 .n.l{text-align:left}
 .kept .data :is(th,td):nth-child(2){padding-left:0}.kept thead .link{font-weight:inherit}.kept [aria-sort] .link{font-weight:700;color:var(--fg)}
 @media(min-width:768px){.kept .data th:first-child{min-width:18em}
-  .limit{grid-template-columns:minmax(0,4fr) minmax(0,3fr) minmax(0,5fr)}.limit .link{grid-area:1/3}}
+  .limit{grid-template-columns:1.75rem minmax(0,4fr) minmax(0,3fr) minmax(0,5fr)}.limit [data-at$=".name"]{grid-column:2/4}
+  .limit [data-at$=".part"]{grid-column:4}.limit .link{grid-area:1/4}}
 .reasons td:last-child{width:60%;min-width:7em;white-space:normal}
 .weights .n{width:5em}.checks.alike li{grid-template-columns:6ch minmax(0,1fr)}
 

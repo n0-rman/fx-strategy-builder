@@ -24,6 +24,22 @@ const CHANGES = {
 const PARTS = {train: 'older prices', check: 'newer prices'}, ENDS = {least: 'at least', most: 'at most'};
 const FIGURES = Object.fromEntries(Object.entries(STATS).map(([name, [label, , unit]]) =>
   [name, unit ? `${label}, ${unit}` : label]));
+const MEANS = {                                      /* the sign of a figure and what it says */
+  trades: ['M4 8h15M15 4l4 4-4 4M20 16H5M9 12l-4 4 4 4',
+    'How many trades it made. With only a few, a good result may be luck.'],
+  win_rate: ['M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M8 12l3 3 5-6',
+    'How many of 100 trades made money. Says nothing about how much.'],
+  expectancy_r: ['M5 20v-5M10 20V8M15 20v-7M20 20V5M2 11h20',
+    'What one trade brings on average. 1 R is the amount risked on it.'],
+  profit_factor: ['M5 20V4h5v16M14 20v-7h5v7M2 20h20',
+    'All wins divided by all losses. Above 1 it made money, below 1 it lost.'],
+  total_r: ['M18 8V5H6l7 7-7 7h12v-3', 'All wins and losses added up. 1 R is the amount risked on a trade.'],
+  money: ['M3 6h18v12H3zM12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6', 'What was earned or lost, in the money of the account.'],
+  growth: ['M3 18l6-6 4 4 8-10M15 6h6v6', 'How much larger the account was at the end than at the start.'],
+  max_drawdown: ['M3 6l6 6 4-4 8 10M15 18h6v-6', 'The largest fall of the account from a high point. Smaller is safer.'],
+  sharpe: ['M2 12h20M3 12c3-10 6-10 9 0s6 10 9 0', 'Profit compared with the ups and downs on the way. Higher is steadier.'],
+  per_year: ['M4 6h16v14H4zM4 10h16M8 3v5M16 3v5', 'How often it trades in a year.'],
+  smooth: ['M4 4v16h16M7 17L19 6', 'How evenly the account grew: near 1 is steady, near 0 is jumpy.']};
 const READ = {number: num_, whole: amount, share: text => num_(text) / 100, text: text => text};
 
 const body = $('[data-view=generator] .body');
@@ -94,7 +110,9 @@ const box = (attributes, on, text, small) => html`<label class="chk"><input type
 const part = (path, key, label, choices) =>
   html`<select data-at="${path}.${key}" data-kind="text" aria-label="${label}">${options(choices, at(path)[key])}</select>`;
 const limit = (path, i) => html`<div class="limit" role="group" aria-label="Limit ${i + 1}">
+  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="${MEANS[at(path).name][0]}"/></svg>
   ${part(path, 'name', 'Figure', FIGURES)}
+  <p class="small mut">${MEANS[at(path).name][1]}</p>
   ${part(path, 'end', 'At least or at most', ENDS)}${input(path + '.value', 'number', html`aria-label="Limit"`)}
   ${part(path, 'part', 'Prices', PARTS)}
   <button type="button" class="link" data-cut="${path}" aria-label="Remove limit ${i + 1}">Remove</button></div>`;
@@ -124,7 +142,7 @@ const searching = () => html`<div>${pick('start', 'Template', named(setup.templa
   <div><h3>Limits</h3>
     <p class="small mut">A limit on the newer prices uses them up: they then cannot confirm
     anything.</p>${limits('search.limits')}</div>
-  <div>
+  <div><h3>Building blocks</h3>
     <details><summary>Entries</summary>${blocks('entry', 'entry')}</details>
     <details><summary>Filters</summary>
       ${pick('search.template.max_filters', 'Filters in one strategy, at most', {0: 0, 1: 1, 2: 2, 3: 3})}
@@ -301,6 +319,11 @@ form.oninput = ({target: el}) => {
   if (file) at(file).datasets = $$(`#g-form [data-file="${file}"]:checked`).map(b => b.value);
   if (!path) return;
   put(path, el.type === 'checkbox' ? el.checked : path.endsWith('max_filters') ? +el.value : READ[kind](el.value));
+  if (el.matches('.limit [data-at$=".name"]')) {
+    const row = el.closest('.limit'), [sign, says] = MEANS[el.value];
+    row.querySelector('path').setAttribute('d', sign);
+    row.querySelector('p').textContent = says;
+  }
   if (path === 'start') {
     use(setup.templates.find(t => t.name === el.value).template);
     $('#g-part-search').innerHTML = searching();
@@ -321,7 +344,7 @@ form.onclick = ({target}) => {
   if (d.limit) {
     at(d.limit).push({part: 'train', name: 'profit_factor', end: 'least', value: 1.1});
     again(d.limit);
-    $$(`[data-limits="${d.limit}"] .limit select:first-child`).at(-1).focus();
+    $$(`[data-limits="${d.limit}"] .limit [data-at$=".name"]`).at(-1).focus();
   }
   if (d.add) { list.push({kind: d.add, ...structuredClone(STAGES[d.add][2])}); redraw(`#g-form [data-add=${d.add}]`); }
   if (d.cut) {

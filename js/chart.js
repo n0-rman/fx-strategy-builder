@@ -187,12 +187,13 @@ function reveal() {                                  /* draws a new forecast fro
 }
 
 /* ---------- trades ---------- */
-function marks() {                                   /* an arrow where a trade begins and a square where it ends: small and grey, black for the chosen one */
+const tint = t => t.side > 0 ? '#1559d6' : '#d11f1f';      /* bought blue, sold red; terminal.css has the same two for the key */
+function marks() {                                   /* an arrow where a trade begins and a small square where it ends; the chosen one is larger */
   const list = new Set([...over.trades || [], ...over.chosen ? [over.chosen] : []]);
   return [...list].flatMap(t => {
-    const on = t === over.chosen, long = t.side > 0, common = {id: t.n, color: on ? '#000000' : '#8c8c8c', size: on ? 1 : .5};
+    const on = t === over.chosen, long = t.side > 0, common = {id: t.n, color: tint(t), size: on ? 3 : 2};
     const entry = {...common, time: v[at(t.entry_time)].time, position: long ? 'belowBar' : 'aboveBar', shape: long ? 'arrowUp' : 'arrowDown'};
-    return on ? [entry] : [entry, {...common, time: v[at(t.exit_time)].time, position: long ? 'aboveBar' : 'belowBar', shape: 'square'}];
+    return on ? [entry] : [entry, {...common, size: .3, time: v[at(t.exit_time)].time, position: long ? 'aboveBar' : 'belowBar', shape: 'square'}];
   }).sort((a, b) => a.time - b.time);
 }
 /* The chosen trade: a hairline at the moment of the decision, its levels from the entry to the exit, and a square at the price it ended at.
@@ -235,6 +236,7 @@ function trade({context: c, mediaSize: {width, height}}) {
     below = Math.max(r.y, below + 17);
     write(r.text, Math.min(to + 6, width - c.measureText(r.text).width - 4), below);
   }
+  c.fillStyle = tint(t);
   c.fillRect(x(at(t.exit_time)) - 4, y(t.exit) - 4, 8, 8);
 }
 
@@ -298,7 +300,7 @@ function build() {
 function tools() {
   const boxes = list => list.map(([k, l]) => `<label><input type="checkbox" data-l="${k}" checked>${l}</label>`).join('');
   $('#lay').innerHTML = boxes([['hist', 'History'], ['mean', 'Mean'], ['band', 'Range'], ['paths', 'Paths']]);
-  $('#marks').innerHTML = boxes([['trades', 'Trades']]);
+  $('#marks').innerHTML = boxes([['trades', 'Trades']]) + '<span class="sides"><b>▲</b> Buy <b>▼</b> Sell <b>■</b> End</span>';
   $('#ind').innerHTML = [['sma', 'SMA'], ['ema', 'EMA'], ['bb', 'Bollinger']].map(([k, l]) => `<label><input type="checkbox" data-i="${k}">${l}` +
     cfg[k].p.map((p, i) => `<input type="number" aria-label="${l}${i ? ' deviation' : ' period'}" data-k="${k}" data-n="${i}" value="${p}" min="${i ? .5 : 2}" step="${i ? .5 : 1}">`).join('') + '</label>').join('');
   $('#tfs').onclick = e => { const m = +e.target.dataset.tf; if (m && m !== tf) { tf = m; change(); } };

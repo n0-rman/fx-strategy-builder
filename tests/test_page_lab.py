@@ -125,6 +125,15 @@ def test_a_search_from_a_template_to_the_collection(ready):
     assert page.errors() == []
 
 
+def test_every_limit_has_a_sign_and_says_what_it_means(ready):
+    generator(ready)
+    seen = ready.js("""(() => { const name = $('[data-at="search.limits.0.name"]'), row = name.closest('.limit');
+        return [...name.options].map(o => { name.value = o.value; name.dispatchEvent(new Event('input', {bubbles: true}));
+            return [row.querySelector('path').getAttribute('d'), row.querySelector('p').textContent]; }); })()""")
+    assert len(seen) == 11 and all(sign and says for sign, says in seen)
+    assert len({sign for sign, _ in seen}) == len({says for _, says in seen}) == 11
+
+
 def test_a_cancelled_search_shows_what_it_kept(ready):
     page = ready
     generator(page)
